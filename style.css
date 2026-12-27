@@ -212,7 +212,7 @@ kbd{background:#0008;border:1px solid #fff3;border-bottom-width:2px;border-radiu
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* masmorra cabe na tela do celular: sem rolagem, HUD/log/controles visíveis */
-.dungeon-panel{overflow:hidden;padding:0 .7rem calc(var(--nav-h) + .35rem)}
+.dungeon-panel{overflow:hidden;padding:.45rem .7rem calc(var(--nav-h) + .35rem)}
 .dungeon-panel .screen-head{padding:.45rem .2rem .1rem}
 .dungeon-panel .screen-head h2{font-size:1.05rem;margin:0}
 .dungeon-panel .screen-head .hint{font-size:.8rem;margin:0}

@@ -67,15 +67,8 @@
 
     <!-- MASMORRA -->
     <div id="tab-dungeon" class="tab-panel dungeon-panel hidden">
-      <header class="screen-head row">
-        <div>
-          <h2>🗝️ Masmorra da Penumbra</h2>
-          <p class="hint">Andares gerados na hora. <span id="floor-label"></span></p>
-        </div>
-      </header>
-      <div class="dungeon-btns">
+      <div class="dungeon-btns" id="dungeon-btns">
         <button id="enter-dungeon" class="btn primary">Entrar num andar novo</button>
-        <button id="leave-dungeon" class="btn hidden">Voltar ao lar</button>
       </div>
       <div class="dungeon-wrap">
         <canvas id="dungeon-canvas" width="720" height="620" aria-label="Masmorra explorável"></canvas>

@@ -450,3 +450,32 @@ no Motorola antes do merge. Decisão sozinha: esconder a dica de controles
 dentro do painel da masmorra para ganhar altura (controles continuam
 óbvios pelo d-pad). Risco: em telas muito baixas o canvas fica pequeno,
 mas HUD, log e controles permanecem visíveis.
+
+## Rodada 27/12/2026 (noite) — UI da masmorra enxuta + repo de teste
+
+Relato do dono testando no celular: a masmorra já cabe na tela, mas botões
+sem necessidade ocupavam espaço (descer/continuar, voltar ao lar duplicado
+com a navegação inferior Lar/Masmorra/Loja/Menu, cabeçalho repetindo o HUD).
+
+- `index.html`: removidos o cabeçalho da masmorra e o botão "Voltar ao lar"
+  (voltar é pela aba Lar). Resta um único botão contextual.
+- `js/app.js`: durante o andar, nenhum botão de teleporte aparece — descer é
+  pelo portal no mapa. O botão só surge fora do andar (entrar/continuar) ou
+  com o portal já resgatado e falta descer. HUD compacto ganhou energia e
+  vitórias (andar · HP · energia · moedas · vitórias), sem linha separada.
+- `style.css`: respiro superior do painel; canvas fica com o espaço ganho.
+- `sw.js`: CACHE `umbra-pals-v5` → `umbra-pals-v6`.
+- `ROADMAP.md` (Fase 1): referência Etrian Odyssey V (3DS) para o dungeon
+  crawling mantendo o elemento Pokémon; backtracking por portal/porta dentro
+  da masmorra em vez de botão de teleporte, incluindo puzzle que exige item
+  de mais à frente e voltar; curar dentro da masmorra com item/energia e
+  limite contra exploração infinita. Nada disso implementado ainda.
+- Repo de teste próprio `lrfsantos/tamadatchitst` (criado pelo dono) recebe
+  a cópia do branch com título [TESTE] e save separado
+  (`umbra-pals-test-save-v1`), para testar no celular sem site de terceiros
+  e sem misturar o progresso do jogo principal.
+
+Testes executados: `node --check js/app.js`, `node tests/fase0.mjs` verde
+(itens 1–5 + Parte A 1–4), `node tests/smoke.mjs` verde (200 masmorras).
+Não testado clique a clique no Motorola — é o teste do dono neste endereço.
+Decisão sozinha: esconder o botão durante o andar em vez de só desabilitá-lo.

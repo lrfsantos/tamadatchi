@@ -325,8 +325,7 @@ function updateHud() {
   const hud = $("#dungeon-hud");
   if (!dungeon || !S) { hud.classList.add("hidden"); return; }
   hud.classList.remove("hidden");
-  hud.textContent = `Andar ${dungeon.floor} · ❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🪙 ${S.coins}`;
-  $("#floor-label").textContent = `Você está no andar ${dungeon.floor}. Vitórias: ${S.wins}.`;
+  hud.textContent = `Andar ${dungeon.floor} · ❤️ ${Math.ceil(S.hp)}/${S.maxHp} · ⚡ ${Math.round(S.energy)} · 🪙 ${S.coins} · 🏆 ${S.wins}`;
 }
 function updateDungeonButton() {
   const btn = $("#enter-dungeon");
@@ -347,7 +346,10 @@ function updateDungeonButton() {
     btn.textContent = "Entrar num andar novo";
     btn.disabled = false;
   }
-  $("#leave-dungeon").classList.toggle("hidden", !dungeon);
+  // durante o andar, nenhum botão de teleporte: voltar é pela aba Lar,
+  // descer é pelo portal no mapa. O botão só aparece fora do andar
+  // ou quando o portal já foi resgatado e falta descer.
+  $("#dungeon-btns").classList.toggle("hidden", !!dungeon && !dungeon.portalClaimed);
 }
 function gateMessage(reason) {
   toast(reason === "hp"
@@ -672,7 +674,6 @@ document.querySelectorAll("[data-action]").forEach(b =>
   b.addEventListener("click", () => { care[b.dataset.action](); save(); render(); }));
 $("#evolve-btn").addEventListener("click", evolve);
 $("#enter-dungeon").addEventListener("click", () => { enterDungeon(); render(); });
-$("#leave-dungeon").addEventListener("click", () => leaveDungeon("Vocês voltaram ao lar."));
 document.querySelectorAll("[data-dir]").forEach(b => b.addEventListener("click", () => {
   const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[b.dataset.dir];
   move(d[0], d[1]);

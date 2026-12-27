@@ -27,7 +27,8 @@ recrutar e colecionar > evoluir ou renascer mais forte.
 
 ## Agora (antes de qualquer fase)
 
-- Testar o branch `fix/fase-0` no celular e só então fazer o merge na `main`.
+- Testar o branch `fix/fase-0` no celular (endereço de teste próprio,
+  `tamadatchitst`, save separado) e só então fazer o merge na `main`.
 - Decidir como a arte será feita: o desenho por código atual dificilmente chega
   ao estilo descrito acima. Testar **um** monstro em sprite antes de redesenhar tudo.
 - Revisar as linhas atuais pela regra de progressão (ex.: Brumim é um impzinho
@@ -58,6 +59,19 @@ recrutar e colecionar > evoluir ou renascer mais forte.
   e surpresa a cada sala e a cada passo — dungeon crawler de verdade, em que
   o jogador não sabe o que vem na próxima sala nem no próximo passo. O já
   explorado pode ficar lembrado no mapa; o não explorado, não.
+- **Referência de dungeon crawling: Etrian Odyssey V (Nintendo 3DS)**
+  (pedido do dono, 27/12/2026). Exploração tensa passo a passo, mapa que se
+  revela aos poucos, expedição com recurso limitado e decisão de recuar —
+  mantendo o elemento Pokémon (cuidar, colecionar e evoluir o parceiro) como
+  o coração fora da masmorra.
+- **Backtracking dentro da masmorra, sem botão de teleporte.** Voltar é por
+  portal/porta/escada dentro do próprio andar, não por botão na interface.
+  Isso permite puzzles que exigem um item encontrado mais à frente: pegar o
+  item, voltar à sala anterior e usá-lo lá. Salas conectadas de verdade,
+  não teleportes entre andares isolados.
+- **Curar dentro da masmorra, com limite.** Usar item de cura e recuperar um
+  pouco de energia sem sair da expedição, com teto por expedição/andar para
+  não virar exploração infinita nem farm sem risco.
 
 ## Fase 2 — Cuidado e evolução
 
