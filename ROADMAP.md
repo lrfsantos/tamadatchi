@@ -25,7 +25,36 @@ detalhes exagerados, clima sombrio e melancólico com cores vivas pontuais.
 Cuidar na base (a casinha do Tamer e do monstro) > arriscar na masmorra >
 recrutar e colecionar > evoluir ou renascer mais forte.
 
-## Fase 1 — Cuidado e evolução
+## Agora (antes de qualquer fase)
+
+- Testar o branch `fix/fase-0` no celular e só então fazer o merge na `main`.
+- Decidir como a arte será feita: o desenho por código atual dificilmente chega
+  ao estilo descrito acima. Testar **um** monstro em sprite antes de redesenhar tudo.
+- Revisar as linhas atuais pela regra de progressão (ex.: Brumim é um impzinho
+  e Vesperro é um cão).
+
+## Fase 1 — Mundo vivo
+
+**Pronta quando:** a masmorra reage sem o jogador tocar, e dá para ir e voltar.
+
+- **Prioridade percebida no teste do dono (27/12/2026): inimigos em tempo
+  real.** Hoje os monstros da masmorra só se mexem quando o jogador se mexe
+  (movimento por turno), e isso foi a primeira coisa que o dono notou jogando.
+  Inimigos devem se mover sozinhos, em tempo real, perseguindo ou fugindo; o
+  parceiro segue o jogador. É o item que faz a masmorra parecer viva, e vem
+  antes do resto desta fase.
+- **Andares conectados, com ida e volta.** Escadas (ou portal de retorno) para
+  voltar ao andar anterior — nada de teleporte sem volta. Se o jogador esqueceu
+  um item, deixou um baú ou quer recuar para se recuperar, ele pode subir de
+  volta; o estado de cada andar visitado (baús abertos, inimigos vencidos,
+  salas especiais já resolvidas) persiste durante a expedição, para voltar não
+  virar farm infinito nem apagar o que já foi feito. Descer de novo pelo mesmo
+  caminho também deve ser possível.
+- Inimigos pausam em batalha, menus e fora da aba da masmorra.
+
+## Fase 2 — Cuidado e evolução
+
+**Pronta quando:** cuidar de jeitos diferentes gera monstros diferentes, em **uma** linha.
 
 - **Progressão evolutiva com sentido (regra de design do dono).** Diferente de
   Digimon, onde qualquer um pode virar qualquer outro conforme a influência
@@ -36,6 +65,17 @@ recrutar e colecionar > evoluir ou renascer mais forte.
   mesma criatura/tema (o lobo treinado demais, o lobo negligenciado), nunca
   uma troca arbitrária de espécie. E com imaginação: progressões que façam
   sentido sem repetir as linhas de milhões de jogos que já existem.
+- Histórico de cuidado salvo; evolução por afinidade ponderada (atributos,
+  disciplina, vínculo, peso, dieta, erros de cuidado, histórico de batalhas,
+  descobertas na masmorra).
+- "Pronto para evoluir" separado do gatilho da evolução (lugar, comida rara,
+  inimigo alfa, crise de vida baixa).
+- Formas de erro de cuidado com utilidade própria: treinado demais (canhão de
+  vidro), alimentado demais (tanque pesado), sujo (imune a veneno), negligenciado
+  (selvagem/feral).
+- Doença, machucado, remédio, elogio e bronca, peso, idade.
+- Diário de linhagem, silhuetas parciais, bússola de afinidade, sinais visuais
+  no corpo antes de evoluir, boatos.
 - **Evoluções especiais por item e por condição (pedido do dono).** Além da
   progressão natural, itens e condições especiais abrem ramificações novas —
   sempre dentro do tema da criatura, nunca troca arbitrária de espécie:
@@ -53,19 +93,10 @@ recrutar e colecionar > evoluir ou renascer mais forte.
   - Essas ramificações são descobertas (boatos, silhuetas parciais, diário de
     linhagem), não uma lista entregue de bandeja: o jogador experimenta itens e
     jeitos de cuidar e descobre caminhos novos da mesma linha.
-- Histórico de cuidado salvo; evolução por afinidade ponderada (atributos,
-  disciplina, vínculo, peso, dieta, erros de cuidado, histórico de batalhas,
-  descobertas na masmorra).
-- "Pronto para evoluir" separado do gatilho da evolução (lugar, comida rara,
-  inimigo alfa, crise de vida baixa).
-- Formas de erro de cuidado com utilidade própria: treinado demais (canhão de
-  vidro), alimentado demais (tanque pesado), sujo (imune a veneno), negligenciado
-  (selvagem/feral).
-- Doença, machucado, remédio, elogio e bronca, peso, idade.
-- Diário de linhagem, silhuetas parciais, bússola de afinidade, sinais visuais
-  no corpo antes de evoluir, boatos.
 
-## Fase 2 — Masmorra viva
+## Fase 3 — Risco e recompensa
+
+**Pronta quando:** o jogador hesita antes de descer mais um andar.
 
 Princípio da exploração: **risco × recompensa**. A masmorra deve inspirar o
 jogador a tomar riscos calculados — entrar na sala perigosa, descer mais um
@@ -73,19 +104,8 @@ andar, gastar um recurso agora para ganhar algo melhor depois — sabendo que
 recuar também é uma decisão válida. Recompensa boa atrás de perigo de verdade;
 nada de risco sem recompensa à altura, nem tesouro bom de graça.
 
-- **Prioridade percebida no teste do dono (27/12/2026): inimigos em tempo
-  real.** Hoje os monstros da masmorra só se mexem quando o jogador se mexe
-  (movimento por turno), e isso foi a primeira coisa que o dono notou jogando.
-  Inimigos devem se mover sozinhos, em tempo real, perseguindo ou fugindo; o
-  parceiro segue o jogador. É o item que faz a masmorra parecer viva, e vem
-  antes do resto desta fase.
-- **Andares conectados, com ida e volta.** Escadas (ou portal de retorno) para
-  voltar ao andar anterior — nada de teleporte sem volta. Se o jogador esqueceu
-  um item, deixou um baú ou quer recuar para se recuperar, ele pode subir de
-  volta; o estado de cada andar visitado (baús abertos, inimigos vencidos,
-  salas especiais já resolvidas) persiste durante a expedição, para voltar não
-  virar farm infinito nem apagar o que já foi feito. Descer de novo pelo mesmo
-  caminho também deve ser possível.
+Começar por tesouro, armadilha e restauração; puzzle por último.
+
 - **Salas especiais aleatórias**, para a exploração ficar dinâmica e cada
   expedição ser diferente:
   - **Sala do tesouro:** baú ou item raro, às vezes guardado.
@@ -111,7 +131,9 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
 - Necessidades ligadas: frio, veneno, fome severa, peso.
 - Armadilhas, chaves e portas, mini-chefes, temas por andar.
 
-## Fase 3 — Combate
+## Fase 4 — Combate
+
+**Pronta quando:** há mais de uma boa estratégia por luta.
 
 - Tipos, papéis claros (tanque, controle, canhão de vidro, suporte), silhuetas
   distintas.
@@ -123,7 +145,9 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
   anatômicos.
 - Reações elementais do terreno; chefes.
 
-## Fase 4 — Mundo
+## Fase 5 — Tamer e casinha
+
+**Pronta quando:** o jogador se vê no jogo e tem para onde voltar.
 
 - **O Tamer como personagem visível.** O cuidador/dono do monstro não é só uma
   mão invisível apertando botões: ele aparece no jogo — no lar, ao lado do
@@ -142,6 +166,12 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
   custo de moedas e manutenção). Progressão de equipamento do centro é um
   sumidouro de economia de longo prazo — sem pay-to-win: equipamento bom se
   conquista jogando; dinheiro real, se um dia entrar, fica no cosmético.
+- Equipamentos e acessórios que mudam o visual — do monstro **e do Tamer**.
+
+## Fase 6 — Cidade e história
+
+**Pronta quando:** alguém termina o capítulo 1 e quer continuar.
+
 - Cidade: chefes e resgates trazem moradores (restaurante, academia, banco,
   arena, ferreiro, cartógrafo, clínica, loja).
 - Recrutas desbloqueiam áreas; habilidades de campo abrem rotas.
@@ -150,9 +180,10 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
   centro de treinamento), contratos de expedição, manutenção da cidade e da
   casinha.
 - Atrito entre moradores.
-- Equipamentos e acessórios que mudam o visual — do monstro **e do Tamer**.
 
-## Fase 5 — Gerações e coleção
+## Fase 7 — Gerações e coleção
+
+**Pronta quando:** recomeçar de um ovo dá vontade, não raiva.
 
 - Fases da vida: jovem, adulto, ancião.
 - Morte e renascimento em ovo; traços latentes e hábitos herdados.
@@ -182,7 +213,7 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
   para nenhuma evolução ser inalcançável.
 - Somente nomes e arte originais.
 
-## Primeiro marco (fatia vertical, atravessando as Fases 1–4)
+## Primeiro marco (fatia vertical, atravessando as Fases 1–6)
 
 1 base, 3 moradores, 1 bioma com 3 andares, 1 linha (1 bebê, 2 jovens,
 4 adultos, 1 mutação de falha). Nenhum conteúdo extra antes de isso ser divertido.

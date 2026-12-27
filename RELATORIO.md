@@ -368,3 +368,40 @@ acima). Nenhum item anterior do roadmap foi removido. Decisão tomada sozinho:
 encaixar na Fase 1 junto da progressão com sentido, mantendo a regra de que a
 ramificação especial continua sendo a mesma criatura transformada, nunca troca
 arbitrária de espécie.
+
+---
+
+# REVISÃO DO ROADMAP PELO DONO/AUDITORIA (27/12/2026)
+
+O dono enviou a versão revisada completa do `ROADMAP.md`, e o arquivo foi
+substituído exatamente por esse texto, sem dropar nem reordenar itens.
+As fases foram reorganizadas assim:
+
+- **Agora (antes de qualquer fase)** — testar o branch `fix/fase-0` no celular
+  antes do merge, decidir como a arte será feita testando um monstro em sprite
+  e revisar as linhas atuais pela regra de progressão.
+- **Fase 1 — Mundo vivo** — inimigos em tempo real, parceiro seguindo o
+  jogador, andares conectados com ida e volta e pausa em batalha/menus.
+- **Fase 2 — Cuidado e evolução** — progressão evolutiva com sentido,
+  histórico/afinidade, formas de erro de cuidado, doença/disciplina/peso/idade
+  e evoluções especiais por item e condição emocional.
+- **Fase 3 — Risco e recompensa** — salas especiais aleatórias (tesouro,
+  armadilha, puzzle e restauração), relógio da expedição, fogueiras, saque,
+  necessidades ligadas, armadilhas/chaves/portas/mini-chefes/temas.
+- **Fase 4 — Combate** — tipos/papéis, temperamento, atenção/ordens,
+  aprendizado de habilidades, reações elementais e chefes.
+- **Fase 5 — Tamer e casinha** — Tamer visível, casinha/base decorável,
+  centro de treinamento com equipamentos melhores e acessórios visuais dos dois.
+- **Fase 6 — Cidade e história** — moradores/serviços, recrutas/áreas,
+  capítulos de história, sumidouros de economia e atrito entre moradores.
+- **Fase 7 — Gerações e coleção** — fases da vida, morte/renascimento em ovo,
+  ovo aprendiz, cicatrizes, parceiro ativo/ajudantes/arquivo e mais linhas/álbum.
+
+Também foram mantidos, na ordem enviada: direção de arte, loop central, seção
+"Depois", seção "Contínuo" e o primeiro marco (fatia vertical atravessando as
+Fases 1–6).
+
+Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
+nenhum código do jogo foi tocado, nenhum comportamento mudou e nada do roadmap
+foi implementado. Publicação somente no branch `fix/fase-0`, sem merge na
+`main`.
