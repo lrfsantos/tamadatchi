@@ -338,3 +338,33 @@ Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
 nenhum código do jogo foi tocado, nenhum comportamento mudou e os testes do
 jogo não foram reexecutados (últimos resultados verdes na seção da revisão
 acima). Nenhum item anterior do roadmap foi removido.
+
+---
+
+# EVOLUÇÕES ESPECIAIS REGISTRADAS NO ROADMAP (27/12/2026)
+
+O dono pediu, para mais para frente: **evoluções especiais por item/condição**
+que abrem ramificações novas — exemplo dele: dar um item androide para o
+cachorro e ele virar um cachorro robô; pegar o lagartinho, dar uma pedra do
+fogo e ele virar um dragão, abrindo novas evoluções de dragão. E **condições
+de evolução emocionais**: estar muito feliz com o Tamer, muito triste, vínculo
+alto/baixo.
+
+O que foi feito nesta rodada: **só documentação, nada implementado.**
+
+- `ROADMAP.md`, Fase 1 — Cuidado e evolução, novo item logo depois da regra de
+  progressão com sentido: **evoluções especiais por item e por condição** —
+  item raro como gatilho que abre ramo novo dentro do tema da criatura (item
+  androide → cachorro robô e linha mecânica; pedra do fogo → dragão e linha de
+  dragão), condição emocional (muito feliz/vinculado → forma
+  luminosa/companheira; muito triste/negligenciado/vínculo baixo → forma
+  sombria/feral da mesma criatura) e descoberta por experimentação (boatos,
+  silhuetas, diário de linhagem), sem lista entregue de bandeja.
+
+Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
+nenhum código do jogo foi tocado, nenhum comportamento mudou e os testes do
+jogo não foram reexecutados (últimos resultados verdes na seção da revisão
+acima). Nenhum item anterior do roadmap foi removido. Decisão tomada sozinho:
+encaixar na Fase 1 junto da progressão com sentido, mantendo a regra de que a
+ramificação especial continua sendo a mesma criatura transformada, nunca troca
+arbitrária de espécie.

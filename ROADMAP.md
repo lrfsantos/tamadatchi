@@ -36,6 +36,23 @@ recrutar e colecionar > evoluir ou renascer mais forte.
   mesma criatura/tema (o lobo treinado demais, o lobo negligenciado), nunca
   uma troca arbitrária de espécie. E com imaginação: progressões que façam
   sentido sem repetir as linhas de milhões de jogos que já existem.
+- **Evoluções especiais por item e por condição (pedido do dono).** Além da
+  progressão natural, itens e condições especiais abrem ramificações novas —
+  sempre dentro do tema da criatura, nunca troca arbitrária de espécie:
+  - **Item especial:** usar um item raro numa linha abre um ramo novo dela —
+    por exemplo, um item androide no cachorro faz ele virar um cachorro robô
+    (e dali uma linha mecânica do mesmo ser); uma pedra do fogo no lagartinho
+    faz ele virar um dragão e **abre a linha de dragão** a partir dele.
+    O item é o gatilho; a forma nova continua sendo aquela criatura, transformada
+    pelo item, com estágios seguintes próprios.
+  - **Condição emocional:** o estado da relação com o Tamer também evolui —
+    muito feliz e vinculado ao Tamer pode abrir a forma luminosa/companheira da
+    linha; muito triste, negligenciado ou com vínculo baixo pode abrir a forma
+    sombria/feral da mesma criatura. Felicidade, tristeza e vínculo alto/baixo
+    entram como condições de evolução, ao lado de atributos e cuidado.
+  - Essas ramificações são descobertas (boatos, silhuetas parciais, diário de
+    linhagem), não uma lista entregue de bandeja: o jogador experimenta itens e
+    jeitos de cuidar e descobre caminhos novos da mesma linha.
 - Histórico de cuidado salvo; evolução por afinidade ponderada (atributos,
   disciplina, vínculo, peso, dieta, erros de cuidado, histórico de batalhas,
   descobertas na masmorra).
