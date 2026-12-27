@@ -6,6 +6,7 @@ import {
   createTrainSession, resolveTrain, applyTrainResult,
   chestCoins, claimPortal, serializeDungeonRun, restoreDungeonRun, canEnterFreshFloor,
   isSleeping, startSleep, wakeUp, sleepRemainingMs, applyElapsed,
+  returnToFloorStart, serializeBattle, restoreBattle, applyItemUse,
 } from "./rules.js";
 
 const $ = s => document.querySelector(s);
@@ -34,11 +35,12 @@ function newGame(lineId, name) {
     hunger: 80, happy: 70, energy: 90, bond: 10, clean: 85, poops: 0,
     inv: { fruta: 3, pocao: 2 },
     floor: 1, wins: 0, chestsOpened: 0,
-    sleep: null, lastSeenAt: Date.now(), dungeonRun: null,
+    sleep: null, lastSeenAt: Date.now(), dungeonRun: null, battleRun: null,
   };
 }
 function save() {
   if (S && dungeon && player) S.dungeonRun = serializeDungeonRun(dungeon, player);
+  if (S) S.battleRun = (inBattle && battle && dungeon) ? serializeBattle(battle, dungeon) : null;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {}
 }
 function load() {
@@ -52,8 +54,10 @@ function load() {
     if (typeof s.poops !== "number") s.poops = 0;
     if (!("sleep" in s)) s.sleep = null;
     if (!("dungeonRun" in s)) s.dungeonRun = null;
-    // tempo com o jogo fechado (teto 12h); save antigo sem lastSeenAt não é punido
-    applyElapsed(s, Date.now());
+    if (!("battleRun" in s)) s.battleRun = null;
+    // tempo com o jogo fechado: necessidades congeladas (OFFLINE_RATE),
+    // mas o sono completa; save antigo sem lastSeenAt não é punido
+    applyElapsed(s, Date.now(), Math.random, { offline: true });
     return s;
   } catch { return null; }
 }
@@ -125,8 +129,15 @@ function render() {
 
   const inv = Object.entries(S.inv).filter(([, q]) => q > 0);
   $("#inventory").innerHTML = inv.length
-    ? inv.map(([id, q]) => `<li><span>${ITEMS[id].icon} ${ITEMS[id].name}</span><b>×${q}</b></li>`).join("")
+    ? inv.map(([id, q]) => {
+        const permanent = ITEMS[id].use === "toy" || ITEMS[id].use === "charm";
+        return `<li><span>${ITEMS[id].icon} ${ITEMS[id].name} <b>×${q}</b></span>` +
+          (permanent ? `<span class="chip">Permanente</span>`
+                     : `<button class="btn" data-use="${id}">Usar</button>`) + `</li>`;
+      }).join("")
     : `<li><span>Mochila vazia — passe na lojinha.</span></li>`;
+  document.querySelectorAll("[data-use]").forEach(b =>
+    b.addEventListener("click", () => useFromInventory(b.dataset.use)));
   const sleeping = isSleeping(S);
   const restBtn = document.querySelector('[data-action="rest"]');
   if (restBtn) restBtn.innerHTML = sleeping
@@ -160,6 +171,22 @@ function buy(id) {
   if (S.coins < it.price) return toast("Moedas insuficientes — explore uma masmorra!");
   S.coins -= it.price; S.inv[id] = (S.inv[id] || 0) + 1;
   toast(`${it.icon} ${it.name} na mochila!`);
+  save(); render();
+}
+
+function useFromInventory(id) {
+  const r = applyItemUse(S, id);
+  if (!r.ok) {
+    toast({ "full-hp": "A vida já está cheia — guarda a poção.",
+            "full-energy": "A energia já está cheia — guarda o elixir.",
+            "full-hunger": "Barriga cheia — guarda a comida." }[r.reason]
+          || "Esse item não dá para usar assim.");
+    return;
+  }
+  const it = ITEMS[id];
+  toast(`${it.icon} ${it.name} usado!`);
+  say(id === "elixir" ? "Energia total! ⚡" : id === "pocao" ? "Aaaah, melhorou. 🧪" : "Nhac! Obrigado!");
+  setMood("happy", 2.5); burst("heart", 10);
   save(); render();
 }
 
@@ -416,23 +443,30 @@ function blog(msg) {
   const el = $("#battle-log");
   el.innerHTML += `<p>${msg}</p>`; el.scrollTop = el.scrollHeight;
 }
-function startBattle(foe) {
+function startBattle(foe, saved = null) {
   inBattle = true;
-  const scale = 1 + (dungeon.floor - 1) * 0.22;
-  const base = foe.kind;
-  battle = {
-    foe, shakeMine: 0, shakeFoe: 0, busy: false,
-    name: base.name, kind: base.kind, colors: base.colors,
-    hp: Math.round(base.hp * scale), maxHp: Math.round(base.hp * scale),
-    atk: Math.round(base.atk * scale), def: base.def, spd: base.spd,
-    xp: Math.round(base.xp * scale),
-    coins: Math.round(randInt(base.coins[0], base.coins[1]) * scale * (S.inv.amuleto ? 1.25 : 1)),
-  };
+  if (saved) {
+    battle = saved; // retomada após recarregar: mesmo inimigo, mesmos HPs
+  } else {
+    const scale = 1 + (dungeon.floor - 1) * 0.22;
+    const base = foe.kind;
+    battle = {
+      foe, shakeMine: 0, shakeFoe: 0, busy: false,
+      name: base.name, kind: base.kind, colors: base.colors,
+      hp: Math.round(base.hp * scale), maxHp: Math.round(base.hp * scale),
+      atk: Math.round(base.atk * scale), def: base.def, spd: base.spd,
+      xp: Math.round(base.xp * scale),
+      coins: Math.round(randInt(base.coins[0], base.coins[1]) * scale * (S.inv.amuleto ? 1.25 : 1)),
+    };
+  }
   $("#battle-title").textContent = `Um ${battle.name} selvagem bloqueia o caminho!`;
   $("#battle-log").innerHTML = "";
   $("#battle-modal").classList.remove("hidden");
-  blog(`⚔️ ${S.name} (Nv.${S.level}) contra ${battle.name} do andar ${dungeon.floor}.`);
+  blog(saved
+    ? `⚔️ A batalha continua: ${S.name} contra ${battle.name} do andar ${dungeon.floor}.`
+    : `⚔️ ${S.name} (Nv.${S.level}) contra ${battle.name} do andar ${dungeon.floor}.`);
   renderBattle();
+  save(); // batalha em andamento fica salva desde o primeiro instante
 }
 function renderBattle() {
   $("#battle-mine-name").textContent = `${S.name} · Nv.${S.level}`;
@@ -450,6 +484,7 @@ function damage(atk, def, mult = 1) {
 }
 function endBattle(result) {
   inBattle = false;
+  if (S) S.battleRun = null;
   $("#battle-modal").classList.add("hidden");
   if (result === "win") {
     battle.foe.alive = false; S.wins++;
@@ -459,8 +494,9 @@ function endBattle(result) {
     if (Math.random() < 0.3) { S.inv.fruta = (S.inv.fruta || 0) + 1; dlog("🍎 A sombra derrubou uma Fruta da Penumbra."); }
   } else if (result === "flee") {
     dlog(`🏃 Vocês recuaram do ${battle.name}.`);
-    player.x = dungeon.start.x; player.y = dungeon.start.y;
+    returnToFloorStart(dungeon, player);
   } else if (result === "lose") {
+    returnToFloorStart(dungeon, player); // nunca acordar em cima do inimigo
     S.hp = Math.max(1, Math.ceil(S.maxHp * 0.25)); S.happy = clamp(S.happy - 15);
     const lost = Math.min(S.coins, 20); S.coins -= lost;
     leaveDungeon(`${S.name} desmaiou e acordou no lar. Perdeu 🪙${lost}. Descanse e tente de novo.`);
@@ -473,8 +509,8 @@ function foeTurn() {
   S.hp -= dmg; battle.shakeMine = 1;
   blog(`${battle.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
   renderBattle();
-  if (S.hp <= 0) { S.hp = 0; setTimeout(() => endBattle("lose"), 700); return; }
-  battle.busy = false; renderBattle();
+  if (S.hp <= 0) { S.hp = 0; save(); setTimeout(() => endBattle("lose"), 700); return; }
+  battle.busy = false; renderBattle(); save();
 }
 function battleAction(action) {
   if (!battle || battle.busy) return;
@@ -660,6 +696,7 @@ $("#story-teaser").addEventListener("click", () => {
 $("#reset-btn").addEventListener("click", () => {
   if (!confirm("Recomeçar do zero? Seu monstro, moedas e progresso serão apagados deste aparelho.")) return;
   localStorage.removeItem(SAVE_KEY); S = null; dungeon = null; player = null;
+  inBattle = false; battle = null; $("#battle-modal").classList.add("hidden");
   $("#coins").textContent = "0"; showStarter();
 });
 
@@ -672,6 +709,13 @@ if (S) {
     enemyArts = dungeon.enemies.map(e => e.kind);
   }
   showGame();
+  const savedBattle = dungeon ? restoreBattle(S.battleRun, dungeon) : null;
+  if (savedBattle) {
+    switchTab("dungeon");
+    startBattle(savedBattle.foe, savedBattle);
+    if (battle.hp <= 0) endBattle("win");
+    else if (S.hp <= 0) endBattle("lose");
+  } else if (S.battleRun) { S.battleRun = null; save(); }
 } else showStarter();
 requestAnimationFrame(frame);
 

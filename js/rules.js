@@ -1,5 +1,5 @@
 // Regras puras da Fase 0 — sem DOM, sem localStorage, testáveis em Node.
-import { SLEEP_DURATION_MS, MAX_ELAPSED_MS } from "./data.js";
+import { SLEEP_DURATION_MS, MAX_ELAPSED_MS, OFFLINE_RATE, ITEMS } from "./data.js";
 
 export const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
 
@@ -88,7 +88,7 @@ export function wakeUp(state, now = Date.now(), rng = Math.random) {
 /* ---------- tempo / decaimento (item 5) ---------- */
 // Mesma função para jogo aberto e fechado. Teto de 12h, relógio atrasado = 0,
 // nunca mata (HP só sobe dormindo; necessidades param em 0).
-export function applyElapsed(state, now = Date.now(), rng = Math.random) {
+export function applyElapsed(state, now = Date.now(), rng = Math.random, { offline = false } = {}) {
   if (typeof state.lastSeenAt !== "number") {
     state.lastSeenAt = now; // save antigo: começa a contar daqui, sem punir
     return { minutes: 0, woke: false };
@@ -120,15 +120,71 @@ export function applyElapsed(state, now = Date.now(), rng = Math.random) {
     if (now >= state.sleep.endsAt) { state.sleep = null; woke = true; }
   }
   const awakeMins = Math.max(0, mins - sleepMins);
+  // Com o jogo fechado, as necessidades andam a OFFLINE_RATE (0 = congeladas).
+  // A recuperação do sono, acima, não é escalada: o sono completa fechado.
+  const rate = offline ? OFFLINE_RATE : 1;
+  const needMins = mins * rate;
+  const awakeNeedMins = awakeMins * rate;
 
-  state.hunger = clamp(state.hunger - awakeMins * 0.6);
-  state.happy = clamp(state.happy - mins * 0.4 -
-    (state.poops > 0 || state.clean < 25 ? mins * 0.8 : 0));
-  state.energy = clamp(state.energy + awakeMins * 0.5);
-  state.clean = clamp(state.clean - mins * (0.5 + (state.poops || 0) * 0.7));
+  state.hunger = clamp(state.hunger - awakeNeedMins * 0.6);
+  state.happy = clamp(state.happy - needMins * 0.4 -
+    (state.poops > 0 || state.clean < 25 ? needMins * 0.8 : 0));
+  state.energy = clamp(state.energy + awakeNeedMins * 0.5);
+  state.clean = clamp(state.clean - needMins * (0.5 + (state.poops || 0) * 0.7));
   if ((state.poops || 0) < 3 && state.hunger > 35 &&
-      rng() < 1 - Math.pow(0.95, mins)) state.poops = (state.poops || 0) + 1;
+      rng() < 1 - Math.pow(0.95, needMins)) state.poops = (state.poops || 0) + 1;
 
   state.lastSeenAt = now;
   return { minutes: mins, woke };
+}
+
+/* ---------- derrota / batalha salva (revisão da Fase 0) ---------- */
+// Derrota (ou fuga): o jogador volta ao início do andar, nunca fica no tile do inimigo.
+export function returnToFloorStart(dungeon, player) {
+  if (!dungeon || !dungeon.start || !player) return false;
+  player.x = dungeon.start.x; player.y = dungeon.start.y;
+  player.px = dungeon.start.x; player.py = dungeon.start.y;
+  return true;
+}
+// Batalha em andamento salva no save: recarregar retoma a mesma batalha,
+// com o mesmo inimigo e HPs, em vez de deixar o jogador sair andando.
+export function serializeBattle(battle, dungeon) {
+  if (!battle || !dungeon || !battle.foe) return null;
+  const foeIndex = dungeon.enemies.indexOf(battle.foe);
+  if (foeIndex < 0) return null;
+  const { name, kind, colors, hp, maxHp, atk, def, spd, xp, coins } = battle;
+  return JSON.parse(JSON.stringify({ foeIndex, name, kind, colors, hp, maxHp, atk, def, spd, xp, coins }));
+}
+export function restoreBattle(saved, dungeon) {
+  if (!saved || typeof saved !== "object" || !dungeon) return null;
+  const foe = dungeon.enemies[saved.foeIndex];
+  if (!foe || !foe.alive) return null;
+  for (const k of ["hp", "maxHp", "atk", "def", "spd", "xp", "coins"])
+    if (typeof saved[k] !== "number" || !Number.isFinite(saved[k])) return null;
+  if (typeof saved.name !== "string" || typeof saved.kind !== "string") return null;
+  // busy sempre falso ao retomar: o timeout do turno anterior não sobrevive ao reload.
+  return { ...saved, foe, shakeMine: 0, shakeFoe: 0, busy: false };
+}
+
+/* ---------- usar item do inventário ---------- */
+// Poção/elixir/comida fora de batalha. Permanentes (brinquedo/amuleto) não são
+// consumíveis. Sem efeito (vida/energia/fome já cheias) não consome o item.
+export function applyItemUse(state, itemId) {
+  const item = ITEMS[itemId];
+  if (!item || !(state.inv && state.inv[itemId] > 0)) return { ok: false, reason: "missing" };
+  if (item.use === "toy" || item.use === "charm") return { ok: false, reason: "permanent" };
+  if (item.use === "heal" && state.hp >= state.maxHp) return { ok: false, reason: "full-hp" };
+  if (item.use === "energy" && state.energy >= 100) return { ok: false, reason: "full-energy" };
+  if (item.use === "food" && state.hunger >= 100) return { ok: false, reason: "full-hunger" };
+  state.inv[itemId]--;
+  if (state.inv[itemId] <= 0) delete state.inv[itemId];
+  if (item.use === "heal") state.hp = Math.min(state.maxHp, state.hp + 40);
+  else if (item.use === "energy") state.energy = 100;
+  else if (item.use === "food") {
+    state.hunger = clamp(state.hunger + (itemId === "bolo" ? 70 : 45));
+    state.happy = clamp(state.happy + (itemId === "bolo" ? 25 : 8));
+    state.bond = clamp(state.bond + 2);
+    state.hp = Math.min(state.maxHp, state.hp + 4);
+  }
+  return { ok: true, itemId };
 }

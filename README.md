@@ -60,6 +60,8 @@ js/
   app.js              estado, cuidar, treino, batalha, lojinha, eventos
 tests/smoke.mjs       testes da lógica pura:  node tests/smoke.mjs
 tests/fase0.mjs       testes da estabilização (Fase 0):  node tests/fase0.mjs
+ROADMAP.md            plano completo (fases, direção de arte, primeiro marco)
+RELATORIO.md          relatório da Fase 0 e da revisão
 ```
 
 Regras rápidas: dados novos entram em `data.js`; desenho novo em `art.js`; regra pura
@@ -68,17 +70,8 @@ e `node tests/fase0.mjs` antes de commitar.
 
 ## Roadmap
 
-1. **Modo História** — Capítulo 1 "A Porta Sem Sombra": masmorras desenhadas à mão,
-   NPCs, chefes e escolhas. (A aba já existe no jogo como prévia.)
-2. **Mais vida de pet** — idade/dias, doença e cura, sujeira/banho, eventos no lar,
-   mais linhas de monstros e evoluções ramificadas por vínculo/treino.
-3. **Masmorras melhores** — temas por andar, armadilhas, chaves/portas, mini-chefes,
-   itens equipáveis e drops raros.
-4. **Online com amigos** — batalhar e explorar juntos (arquitetura abaixo).
-5. **Monetização** — cosméticos premium de verdade (skins, temas do lar, passe de
-   temporada), sempre sem pay-to-win; itens de jogo continuam por moedas ganhas jogando.
-6. **Publicação** — domínio próprio e, se fizer sentido, empacotar para lojas
-   (o PWA já cobre instalação no celular e no PC).
+Veja [ROADMAP.md](ROADMAP.md) — fases, loop central, direção de arte e o
+primeiro marco (fatia vertical). Nada do roadmap está implementado ainda.
 
 ## Arquitetura preparada para o online (ainda não implementado)
 

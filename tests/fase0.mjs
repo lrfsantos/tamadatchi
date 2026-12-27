@@ -117,3 +117,81 @@ const noPoop = () => 0.99;
 }
 
 console.log("fase0 OK — itens 1 a 5");
+
+/* ---------- revisão da Fase 0 (Parte A) ---------- */
+import { OFFLINE_RATE } from "../js/data.js";
+import { returnToFloorStart, serializeBattle, restoreBattle, applyItemUse } from "../js/rules.js";
+
+// A1) OFFLINE_RATE = 0: necessidades congelam fechado; sono completa fechado
+{
+  assert.equal(OFFLINE_RATE, 0);
+  const t0 = 4_000_000;
+  const s = { ...base(), poops: 2, lastSeenAt: t0 };
+  applyElapsed(s, t0 + 3 * 60 * 60_000, () => 0, { offline: true }); // 3h fora
+  assert.equal(s.hunger, 80, "fome congelada offline");
+  assert.equal(s.happy, 70, "felicidade congelada offline");
+  assert.equal(s.clean, 85, "limpeza congelada offline");
+  assert.equal(s.energy, 90, "energia congelada offline");
+  assert.equal(s.poops, 2, "sem cocô novo offline");
+  // dormindo e fechado: o sono completa e recupera
+  const s2 = { ...base(), energy: 20, hp: 10, lastSeenAt: t0 };
+  startSleep(s2, t0);
+  const { woke } = applyElapsed(s2, t0 + 3 * 60 * 60_000, noPoop, { offline: true });
+  assert.equal(woke, true, "sono completa com o jogo fechado");
+  assert.equal(s2.sleep, null);
+  assert.ok(s2.energy >= 74, `energia do sono offline: ${s2.energy}`);
+  assert.equal(s2.hunger, 70, "só o custo do sono (−10), sem decaimento offline");
+  console.log("A1 offline congelado OK");
+}
+
+// A2) Derrota: volta ao início do andar, não fica no tile do inimigo
+{
+  const d = generateDungeon(1);
+  const foe = d.enemies[0];
+  const player = { x: foe.x, y: foe.y, px: foe.x, py: foe.y };
+  assert.equal(returnToFloorStart(d, player), true);
+  assert.deepEqual([player.x, player.y, player.px, player.py],
+    [d.start.x, d.start.y, d.start.x, d.start.y]);
+  assert.equal(returnToFloorStart(null, player), false);
+  console.log("A2 derrota volta ao início OK");
+}
+
+// A3) Batalha salva e retomada após recarregar (mesmo inimigo e HPs)
+{
+  const d = generateDungeon(2);
+  const foe = d.enemies[1];
+  const battle = { foe, shakeMine: 1, shakeFoe: 0, busy: true, name: "Olhudo",
+    kind: "eye", colors: { body: "#241d45" }, hp: 7, maxHp: 26, atk: 10,
+    def: 2, spd: 9, xp: 19, coins: 12 };
+  const saved = JSON.parse(JSON.stringify(serializeBattle(battle, d))); // como no localStorage
+  const back = restoreBattle(saved, d);
+  assert.equal(back.foe, foe, "mesmo inimigo do andar");
+  assert.equal(back.hp, 7, "HP do inimigo preservado");
+  assert.equal(back.busy, false, "retoma destravada (timeout não sobrevive)");
+  foe.alive = false;
+  assert.equal(restoreBattle(saved, d), null, "inimigo já vencido não retoma");
+  assert.equal(restoreBattle(null, d), null);
+  assert.equal(restoreBattle({ foeIndex: 99 }, d), null);
+  assert.equal(serializeBattle(battle, generateDungeon(2)), null, "inimigo de outro andar não salva");
+  console.log("A3 batalha retomada OK");
+}
+
+// A4) Usar item do inventário: elixir, poção fora de batalha, comida, permanentes
+{
+  const s = { ...base(), hp: 10, energy: 30, inv: { elixir: 1, pocao: 2, fruta: 1, novelo: 1 } };
+  assert.equal(applyItemUse(s, "elixir").ok, true);
+  assert.equal(s.energy, 100, "elixir enche a energia");
+  assert.equal(s.inv.elixir, undefined, "elixir consumido");
+  assert.equal(applyItemUse(s, "pocao").ok, true);
+  assert.equal(s.hp, 42, "poção cura 40 (com teto) fora de batalha");
+  assert.equal(applyItemUse(s, "pocao").reason, "full-hp", "não consome com vida cheia");
+  assert.equal(s.inv.pocao, 1, "poção preservada");
+  assert.equal(applyItemUse(s, "fruta").ok, true);
+  assert.equal(s.hunger, 100, "fruta mata a fome (teto)");
+  assert.equal(applyItemUse(s, "novelo").reason, "permanent");
+  assert.equal(s.inv.novelo, 1, "permanente não é consumido");
+  assert.equal(applyItemUse(s, "amuleto").reason, "missing");
+  console.log("A4 usar item OK");
+}
+
+console.log("fase0 revisão OK — Parte A itens 1 a 4");

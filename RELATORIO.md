@@ -115,3 +115,121 @@ conferência automática de que os IDs usados no JS existem no HTML.
   próprio save.
 - `applyElapsed` roda a cada segundo e salva/renderiza: custo pequeno, mas vale
   observar bateria em aparelho fraco no teste real.
+
+---
+
+# REVISÃO DA FASE 0 — Parte A (correções) + Parte B (ROADMAP.md)
+
+Continuação no mesmo branch `fix/fase-0`, **sem merge na `main`**. O dono revisou
+o branch, confirmou que as correções anteriores se sustentam e os dois arquivos
+de teste passam, mas pediu para não mergear ainda por causa dos pontos abaixo.
+Também confirmou que estava errado sobre a frase do Modo História (está completa;
+a vista dele estava truncada) — nada a fazer ali, como já registrado no item 6.
+
+## Parte A — o que mudou
+
+### A1. Necessidades zerando em ~3h fora do jogo — corrigido
+Nova constante `OFFLINE_RATE = 0` em `js/data.js`: com o jogo fechado, fome,
+felicidade, limpeza, energia (acordado) e cocô **congelam**. `applyElapsed`
+ganhou a opção `{ offline: true }`, usada só na carga do save; com o jogo aberto
+o decaimento segue igual. A recuperação do sono **não** é escalada: dormir e
+fechar o jogo completa o sono e acorda recuperado (só o custo de −10 de fome do
+próprio sono é aplicado). Para voltar a ter pressão estilo Tamagotchi fora do
+jogo, basta subir `OFFLINE_RATE` (1 = mesmo ritmo do jogo aberto).
+
+### A2. Derrota deixando o jogador no tile do inimigo — corrigido
+`returnToFloorStart` em `js/rules.js`: ao perder (e também ao fugir), o jogador
+volta ao início do andar — posição lógica e interpolada — antes de acordar no
+lar, então o andar salvo já guarda a posição segura.
+
+### A3. Recarregar no meio da batalha permitia sair andando — corrigido
+A batalha em andamento é salva em `S.battleRun` (índice do inimigo no andar,
+nome/tipo/cores, HPs e atributos) a cada `save()` durante a batalha, e retomada
+na abertura: mesmo inimigo, mesmos HPs, modal reaberto na aba da masmorra.
+`busy` sempre volta `false` (o timeout do turno não sobrevive ao reload). Se o
+reload acontecer depois do golpe fatal (inimigo ou monstro com HP ≤ 0), a
+batalha resolve na retomada (vitória/derrota) em vez de travar. Save antigo sem
+`battleRun` ganha o campo como `null`, sem perder nada.
+
+### A4. Elixir inutilizável e poção só em batalha — corrigido
+Botão **"Usar"** em cada item consumível do inventário (Status/mochila); itens
+permanentes (novelo, amuleto) mostram o selo "Permanente". Regra pura
+`applyItemUse` em `js/rules.js`: poção cura 40 fora de batalha, elixir enche a
+energia, fruta/bolo matam a fome como no Alimentar. Sem efeito (vida, energia ou
+fome já cheias) o item **não** é consumido e o jogo avisa o motivo.
+
+### A5. Testes, saves e cache
+Testes A1–A4 adicionados a `tests/fase0.mjs`; saves `umbra-pals-save-v1`
+compatíveis (campos novos ganham padrão); `CACHE` do `sw.js` subiu para
+`umbra-pals-v4`.
+
+## Parte B — ROADMAP.md
+
+Criado `ROADMAP.md` em português com **todos** os itens pedidos, sem dropar
+nenhum: loop central, Fases 1 a 5 (cuidado/evolução, masmorra viva, combate,
+mundo, gerações/coleção), seção "Depois", seção "Contínuo" e o primeiro marco
+(fatia vertical: 1 base, 3 moradores, 1 bioma com 3 andares, 1 linha com
+1 bebê, 2 jovens, 4 adultos e 1 mutação de falha). A seção de roadmap do
+`README.md` foi substituída por um link para o `ROADMAP.md`. **Nada do roadmap
+foi implementado.**
+
+### Direção de arte registrada (decisão do dono, para a próxima fase)
+Visual parecido com o anime **Digimon Tamers** (3ª temporada) misturado com
+**Kingdom Hearts**, na arte de **Tetsuya Nomura** — monstros originais, sem
+copiar personagens. Registrada em seção própria no `ROADMAP.md` e aqui; **não
+implementada nesta rodada**, que é só Parte A + B.
+
+## Saída dos testes (executado nesta revisão)
+```
+$ node tests/fase0.mjs
+1 treino OK
+2 andar salvo OK
+3 portal OK
+4 sono OK
+5 tempo fechado OK
+fase0 OK — itens 1 a 5
+A1 offline congelado OK
+A2 derrota volta ao início OK
+A3 batalha retomada OK
+A4 usar item OK
+fase0 revisão OK — Parte A itens 1 a 4
+
+$ node tests/smoke.mjs
+smoke OK — dados e 200 masmorras conectadas
+```
+Também executado: `node --check` em todos os JS e no `sw.js` (sem erros);
+servidor local respondendo 200 para `index.html`, `style.css`,
+`manifest.webmanifest`, `sw.js`, `icon.svg`, todos os JS, `ROADMAP.md` e
+`RELATORIO.md`; conferência automática de que os IDs usados no JS existem no HTML.
+
+## Auditoria da revisão
+
+### O que não foi testado no navegador
+- Clique a clique real (botão "Usar", derrota voltando ao início, recarregar no
+  meio da batalha e retomar, fechar/reabrir com necessidades congeladas) em
+  navegador ou no Motorola — esta sessão não tem navegador ao vivo. A lógica está
+  coberta pelos testes em Node; o comportamento visual precisa do teste do dono
+  antes do merge.
+- Service worker/PWA com o cache novo (`umbra-pals-v4`) em aparelho real.
+
+### Decisões tomadas sozinho
+- `OFFLINE_RATE = 0` congela também a regeneração de energia acordado e o cocô
+  novo fora do jogo; só o sono anda com o jogo fechado (recuperação e o custo de
+  −10 de fome do próprio sono).
+- Item sem efeito não é consumido (poção com vida cheia, elixir com energia
+  cheia, comida com fome cheia), com aviso do motivo.
+- Comer pelo inventário reaproveita os números do Alimentar (fruta +45/+8,
+  bolo +70/+25, vínculo +2, +4 de vida), sem a chance de cocô do Alimentar.
+- Batalha retomada após reload reabre o modal na aba da masmorra, com o log
+  recomeçando ("A batalha continua…"); o histórico de turnos anterior não é salvo.
+- A seção "Arquitetura preparada para o online" do README foi mantida (só a
+  seção de roadmap virou link, como pedido).
+
+### Riscos
+- Fechar o jogo durante o turno do inimigo (janela de ~0,65s) retoma a batalha
+  com o jogador podendo agir de novo — vantagem pequena e aceitável, sem travar.
+- O risco antigo "fechar no meio da batalha volta ao andar com o inimigo vivo"
+  está resolvido pela retomada; o risco do relógio adiantado agora se limita a
+  completar o sono, já que as necessidades congelam offline.
+- `battleRun` guarda o índice do inimigo: se um save for editado à mão com
+  índice inválido, a retomada é recusada e o campo é limpo, sem quebrar o jogo.

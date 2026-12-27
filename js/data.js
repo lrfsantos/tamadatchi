@@ -68,3 +68,4 @@ export const EVOLVE_LEVELS = [5, 10]; // nível para virar estágio 2 e 3
 export const SAVE_KEY = "umbra-pals-save-v1";
 export const SLEEP_DURATION_MS = 10 * 60 * 1000; // sono do Descansar: 10 minutos reais
 export const MAX_ELAPSED_MS = 12 * 60 * 60 * 1000; // teto do tempo com o jogo fechado
+export const OFFLINE_RATE = 0; // 0 = necessidades congelam com o jogo fechado (sono ainda completa)
