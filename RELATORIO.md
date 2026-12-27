@@ -233,3 +233,45 @@ servidor local respondendo 200 para `index.html`, `style.css`,
   completar o sono, já que as necessidades congelam offline.
 - `battleRun` guarda o índice do inimigo: se um save for editado à mão com
   índice inválido, a retomada é recusada e o campo é limpo, sem quebrar o jogo.
+
+---
+
+# PEDIDOS DO DONO REGISTRADOS NO ROADMAP (27/12/2026, pós-teste)
+
+O dono testou o jogo publicado e relatou: está funcionando, os status se mexem,
+mas (1) os monstros da masmorra ainda só se mexem quando ele se mexe; (2) cada
+andar não conecta com o próximo no sentido de ida e volta — entra num andar,
+teleporta e não tem como voltar caso tenha esquecido algum item; (3) quer salas
+aleatórias de tesouro, armadilha, puzzle/quebra-cabeça e restauração para a
+exploração ficar mais dinâmica, com a sala de armadilha podendo guardar um
+tesouro bom que exige o jogador se arriscar. Quer um dungeon crawler que inspire
+o jogador a tomar riscos (risco × recompensa).
+
+O que foi feito nesta rodada: **só documentação, nada implementado.**
+
+- `ROADMAP.md`, Fase 2 — Masmorra viva:
+  - Princípio de exploração "risco × recompensa" registrado no topo da fase.
+  - Inimigos em tempo real reforçados como **prioridade percebida no teste do
+    dono**, antes do resto da fase (hoje o movimento é por turno).
+  - Novo item: andares conectados com ida e volta (escadas/portal de retorno
+    ao andar anterior, estado de cada andar persistindo durante a expedição,
+    sem teleporte sem volta e sem farm ao voltar).
+  - Novo item: salas especiais aleatórias — tesouro, armadilha (podendo guardar
+    tesouro bom atrás do risco), puzzle/quebra-cabeça e restauração — na
+    geração aleatória do andar, sem travar a expedição.
+  - Nenhum item anterior do roadmap foi removido ou alterado fora da Fase 2;
+    dentro dela, os itens existentes foram mantidos (armadilhas/chaves/portas/
+    mini-chefes/temas continuam como item próprio, além das salas especiais).
+
+Próximos passos sugeridos ao dono (aguardando decisão dele, nesta ordem):
+1. Revisar e aprovar o merge do branch `fix/fase-0` na `main` (correções da
+   Fase 0 + roadmap), testando antes no aparelho.
+2. Começar a Fase 2 pelo item prioritário: inimigos em tempo real + parceiro
+   seguindo o jogador.
+3. Depois, andares conectados com ida e volta e salas especiais aleatórias,
+   dentro da fatia vertical (1 bioma, 3 andares) do primeiro marco.
+
+Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
+nenhum código do jogo foi tocado, então nenhum comportamento mudou. Testes do
+jogo não foram reexecutados por não haver mudança de código (os últimos
+resultados verdes estão na seção da revisão acima).

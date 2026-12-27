@@ -38,7 +38,41 @@ renascer mais forte.
 
 ## Fase 2 — Masmorra viva
 
-- Inimigos em tempo real que perseguem ou fogem; o parceiro segue o jogador.
+Princípio da exploração: **risco × recompensa**. A masmorra deve inspirar o
+jogador a tomar riscos calculados — entrar na sala perigosa, descer mais um
+andar, gastar um recurso agora para ganhar algo melhor depois — sabendo que
+recuar também é uma decisão válida. Recompensa boa atrás de perigo de verdade;
+nada de risco sem recompensa à altura, nem tesouro bom de graça.
+
+- **Prioridade percebida no teste do dono (27/12/2026): inimigos em tempo
+  real.** Hoje os monstros da masmorra só se mexem quando o jogador se mexe
+  (movimento por turno), e isso foi a primeira coisa que o dono notou jogando.
+  Inimigos devem se mover sozinhos, em tempo real, perseguindo ou fugindo; o
+  parceiro segue o jogador. É o item que faz a masmorra parecer viva, e vem
+  antes do resto desta fase.
+- **Andares conectados, com ida e volta.** Escadas (ou portal de retorno) para
+  voltar ao andar anterior — nada de teleporte sem volta. Se o jogador esqueceu
+  um item, deixou um baú ou quer recuar para se recuperar, ele pode subir de
+  volta; o estado de cada andar visitado (baús abertos, inimigos vencidos,
+  salas especiais já resolvidas) persiste durante a expedição, para voltar não
+  virar farm infinito nem apagar o que já foi feito. Descer de novo pelo mesmo
+  caminho também deve ser possível.
+- **Salas especiais aleatórias**, para a exploração ficar dinâmica e cada
+  expedição ser diferente:
+  - **Sala do tesouro:** baú ou item raro, às vezes guardado.
+  - **Sala de armadilha:** perigo visível ou escondido (espinhos, gás, piso que
+    cede, emboscada) — e ela **pode guardar um tesouro bom**, para o jogador
+    decidir se o risco vale a recompensa. Entrar, atravessar ou desativar a
+    armadilha são escolhas, não sorte pura.
+  - **Sala de puzzle/quebra-cabeça:** interruptores, ordem de símbolos, empurrar
+    blocos, usar habilidade de campo do parceiro; resolver abre caminho ou
+    recompensa, errar custa tempo/recursos (sem travar a expedição).
+  - **Sala de restauração:** fonte, altar ou cantinho seguro que cura/restaura
+    — recurso escasso e valioso, que faz o jogador planejar a rota e decidir
+    até onde arriscar antes de voltar para ela.
+  - As salas especiais entram na geração aleatória do andar (nem todo andar tem
+    todas), combinam com temas por andar e aparecem no mapa só depois de
+    descobertas.
 - Fome e cansaço como relógio da expedição, mochila limitada, descer mais fundo
   ou recuar.
 - Fogueiras: cozinhar (buffs, atrai emboscadas), dormir (cura, custa tempo),
