@@ -1,9 +1,9 @@
 // Service worker — cache do jogo para instalar e jogar offline.
-const CACHE = "umbra-pals-v2";
+const CACHE = "umbra-pals-v3";
 const ASSETS = [
   ".", "index.html", "style.css", "manifest.webmanifest",
   "icon.svg",
-  "js/app.js", "js/data.js", "js/art.js", "js/dungeon.js",
+  "js/app.js", "js/data.js", "js/art.js", "js/dungeon.js", "js/rules.js",
 ];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

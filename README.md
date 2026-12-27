@@ -56,12 +56,15 @@ js/
   data.js             monstros, inimigos, itens, premium (só dados)
   art.js              sprites procedurais em canvas + cenário do lar
   dungeon.js          geração procedural + renderização 2.5D
+  rules.js            regras puras sem DOM (treino, sono, tempo, portal, recompensas)
   app.js              estado, cuidar, treino, batalha, lojinha, eventos
 tests/smoke.mjs       testes da lógica pura:  node tests/smoke.mjs
+tests/fase0.mjs       testes da estabilização (Fase 0):  node tests/fase0.mjs
 ```
 
-Regras rápidas: dados novos entram em `data.js`; desenho novo em `art.js`; regra de
-jogo em `app.js`/`dungeon.js`. Rode `node tests/smoke.mjs` antes de commitar.
+Regras rápidas: dados novos entram em `data.js`; desenho novo em `art.js`; regra pura
+(sem DOM) em `rules.js`; o resto em `app.js`/`dungeon.js`. Rode `node tests/smoke.mjs`
+e `node tests/fase0.mjs` antes de commitar.
 
 ## Roadmap
 

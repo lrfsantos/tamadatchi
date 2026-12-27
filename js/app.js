@@ -2,6 +2,11 @@
 import { LINES, ENEMIES, ITEMS, PREMIUM, EVOLVE_LEVELS, SAVE_KEY } from "./data.js";
 import { drawMonster, drawHomeScene, drawPoop } from "./art.js";
 import { generateDungeon, isWalkable, drawDungeon } from "./dungeon.js";
+import {
+  createTrainSession, resolveTrain, applyTrainResult,
+  chestCoins, claimPortal, serializeDungeonRun, restoreDungeonRun, canEnterFreshFloor,
+  isSleeping, startSleep, wakeUp, sleepRemainingMs, applyElapsed,
+} from "./rules.js";
 
 const $ = s => document.querySelector(s);
 const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
@@ -13,7 +18,7 @@ let mood = "ok", moodUntil = 0;
 let pose = null, poseUntil = 0;
 let particles = [];
 let dungeon = null, player = null, enemyArts = [], inBattle = false, battle = null;
-let lastDecay = Date.now();
+let lastTick = 0;
 
 function line() { return LINES.find(l => l.id === S.lineId); }
 function species() { return line().stages[S.stage]; }
@@ -29,9 +34,13 @@ function newGame(lineId, name) {
     hunger: 80, happy: 70, energy: 90, bond: 10, clean: 85, poops: 0,
     inv: { fruta: 3, pocao: 2 },
     floor: 1, wins: 0, chestsOpened: 0,
+    sleep: null, lastSeenAt: Date.now(), dungeonRun: null,
   };
 }
-function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {} }
+function save() {
+  if (S && dungeon && player) S.dungeonRun = serializeDungeonRun(dungeon, player);
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {}
+}
 function load() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -41,6 +50,10 @@ function load() {
     // saves antigos ganham os campos novos sem perder nada
     if (typeof s.clean !== "number") s.clean = 85;
     if (typeof s.poops !== "number") s.poops = 0;
+    if (!("sleep" in s)) s.sleep = null;
+    if (!("dungeonRun" in s)) s.dungeonRun = null;
+    // tempo com o jogo fechado (teto 12h); save antigo sem lastSeenAt não é punido
+    applyElapsed(s, Date.now());
     return s;
   } catch { return null; }
 }
@@ -114,8 +127,16 @@ function render() {
   $("#inventory").innerHTML = inv.length
     ? inv.map(([id, q]) => `<li><span>${ITEMS[id].icon} ${ITEMS[id].name}</span><b>×${q}</b></li>`).join("")
     : `<li><span>Mochila vazia — passe na lojinha.</span></li>`;
+  const sleeping = isSleeping(S);
+  const restBtn = document.querySelector('[data-action="rest"]');
+  if (restBtn) restBtn.innerHTML = sleeping
+    ? `<span>⏰</span>Acordar (${Math.ceil(sleepRemainingMs(S) / 60000)} min)`
+    : "<span>🌙</span>Descansar";
+  document.querySelectorAll('[data-action="play"], [data-action="train"]')
+    .forEach(b => { b.disabled = sleeping; });
   renderShop();
   updateHud();
+  updateDungeonButton();
 }
 
 function renderShop() {
@@ -167,6 +188,7 @@ const care = {
     }, 3400);
   },
   play() {
+    if (isSleeping(S)) return say("ZzZ… estou dormindo. Me acorda se precisar.");
     if (S.energy < 10) return say("Tô exausto… preciso descansar.");
     const toy = !!S.inv.novelo;
     S.energy = clamp(S.energy - 12); S.hunger = clamp(S.hunger - 6);
@@ -176,9 +198,14 @@ const care = {
     say(toy ? "O novelo infinito nunca acaba!" : "De novo, de novo!");
   },
   rest() {
-    S.energy = clamp(S.energy + 55); S.hp = Math.min(S.maxHp, S.hp + Math.ceil(S.maxHp * 0.5));
-    S.hunger = clamp(S.hunger - 10);
-    setMood("sleep", 4); say("Só mais cinco minutinhos… zZ");
+    if (S.sleep) {
+      wakeUp(S);
+      setMood("ok", 2); say("Acordei! Já deu pra recuperar um pouco.");
+      return;
+    }
+    startSleep(S);
+    setMood("sleep", 4);
+    say("Vou dormir 10 minutinhos… me acorda se precisar. zZ");
   },
   bath() {
     if (S.clean > 94) return say("Já estou limpinho e cheiroso!");
@@ -198,6 +225,7 @@ const care = {
     say("Obrigado! Agora sim, cheiroso de novo. ✨");
   },
   train() {
+    if (isSleeping(S)) return say("ZzZ… treino depois do cochilo.");
     if (S.energy < 18) return say("Sem energia pra treinar. Descanso ou elixir?");
     if (S.hunger < 15) return say("Barriga vazia não treina ninguém…");
     openTrain();
@@ -205,8 +233,11 @@ const care = {
 };
 
 /* treino: minigame de reflexo */
-let trainAnim = null, trainPos = 0, trainDir = 1;
+let trainAnim = null, trainPos = 0, trainDir = 1, trainSession = null, trainCloseTimer = null;
 function openTrain() {
+  trainSession = createTrainSession();
+  clearTimeout(trainCloseTimer);
+  $("#train-hit").disabled = false;
   $("#train-modal").classList.remove("hidden");
   $("#train-result").textContent = "";
   trainPos = 0; trainDir = 1;
@@ -220,29 +251,31 @@ function openTrain() {
   };
   step();
 }
-function closeTrain() { cancelAnimationFrame(trainAnim); $("#train-modal").classList.add("hidden"); }
-function hitTrain() {
+function closeTrain(sessionId) {
+  if (sessionId !== undefined && (!trainSession || trainSession.id !== sessionId)) return;
   cancelAnimationFrame(trainAnim);
-  const dist = Math.abs(trainPos - 50);
-  const stat = $("#train-stat").value;
-  const gain = dist <= 3 ? 3 : dist <= 8 ? 2 : dist <= 18 ? 1 : 0;
-  S.energy = clamp(S.energy - 18); S.hunger = clamp(S.hunger - 10);
-  S.bond = clamp(S.bond + 2);
-  if (gain > 0) {
-    if (stat === "hp") { S.maxHp += gain * 2; S.hp += gain * 2; }
-    else S[stat] += gain;
-    gainXp(6 + gain * 3);
-    $("#train-result").textContent = gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${gain}.`;
+  clearTimeout(trainCloseTimer);
+  trainSession = null;
+  $("#train-modal").classList.add("hidden");
+}
+function hitTrain() {
+  const result = resolveTrain(trainSession, trainPos, $("#train-stat").value);
+  if (!result) return; // um resultado só por abertura do modal
+  cancelAnimationFrame(trainAnim);
+  $("#train-hit").disabled = true;
+  applyTrainResult(S, result);
+  gainXp(result.xp);
+  if (result.gain > 0) {
+    $("#train-result").textContent = result.gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${result.gain}.`;
     setMood("happy", 3); setPose("train", 3); burst("star", 16);
   } else {
-    gainXp(2);
     $("#train-result").textContent = "Errou a zona… mas valeu o esforço (+2 XP).";
     setMood("sad", 1.6);
   }
   save(); render();
-  setTimeout(closeTrain, 1300);
+  const id = result.sessionId;
+  trainCloseTimer = setTimeout(() => closeTrain(id), 1300);
 }
-
 function evolve() {
   if (!canEvolve()) return;
   const before = species().name;
@@ -268,32 +301,74 @@ function updateHud() {
   hud.textContent = `Andar ${dungeon.floor} · ❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🪙 ${S.coins}`;
   $("#floor-label").textContent = `Você está no andar ${dungeon.floor}. Vitórias: ${S.wins}.`;
 }
-function enterDungeon() {
-  if (S.hp <= 5) { toast("Seu monstro está muito machucado — descanse ou use uma poção."); return; }
-  if (S.energy < 10) { toast("Sem energia para explorar — descanse no lar."); return; }
+function updateDungeonButton() {
+  const btn = $("#enter-dungeon");
+  if (!btn || !S) return;
+  if (dungeon && dungeon.portalClaimed) {
+    btn.textContent = `Descer ao andar ${S.floor}`;
+    btn.disabled = false;
+  } else if (dungeon) {
+    btn.textContent = `Andar ${dungeon.floor} em andamento`;
+    btn.disabled = true;
+  } else if (S.dungeonRun && S.dungeonRun.dungeon.portalClaimed) {
+    btn.textContent = `Descer ao andar ${S.floor}`;
+    btn.disabled = false;
+  } else if (S.dungeonRun) {
+    btn.textContent = `Continuar o andar ${S.dungeonRun.dungeon.floor}`;
+    btn.disabled = false;
+  } else {
+    btn.textContent = "Entrar num andar novo";
+    btn.disabled = false;
+  }
+  $("#leave-dungeon").classList.toggle("hidden", !dungeon);
+}
+function gateMessage(reason) {
+  toast(reason === "hp"
+    ? "Seu monstro está muito machucado — descanse ou use uma poção."
+    : "Sem energia para explorar — descanse no lar.");
+}
+function startFloor() {
   dungeon = generateDungeon(S.floor);
   player = { x: dungeon.start.x, y: dungeon.start.y, px: dungeon.start.x, py: dungeon.start.y };
   enemyArts = dungeon.enemies.map(() => {
     const pool = ENEMIES.slice(0, Math.min(ENEMIES.length, 2 + Math.ceil(S.floor / 2)));
-    const base = pool[randInt(0, pool.length - 1)];
-    return { ...base };
+    return { ...pool[randInt(0, pool.length - 1)] };
   });
   dungeon.enemies.forEach((e, i) => { e.kind = enemyArts[i]; });
-  $("#enter-dungeon").textContent = "Gerar outro andar";
-  $("#leave-dungeon").classList.remove("hidden");
   $("#dungeon-log").innerHTML = "";
   dlog(`🗝️ Você e ${S.name} descem ao andar ${dungeon.floor}. Ache o portal, abra baús, evite ou vença as sombras.`);
-  updateHud();
+  save(); updateHud(); updateDungeonButton();
+}
+function enterDungeon() {
+  if (isSleeping(S)) { toast("Seu monstro está dormindo — acorde ele ou espere o cochilo acabar."); return; }
+  // andar aberto com portal já resgatado: tentar descer (sem repetir bônus)
+  if (dungeon && dungeon.portalClaimed) {
+    const gate = canEnterFreshFloor(S);
+    if (!gate.ok) { gateMessage(gate.reason); return; }
+    startFloor(); return;
+  }
+  if (dungeon) return; // andar em andamento não é recriado
+  // retomar o andar salvo (baús/inimigos como estavam) até cruzar o portal
+  const restored = restoreDungeonRun(S.dungeonRun);
+  if (restored && !restored.dungeon.portalClaimed) {
+    dungeon = restored.dungeon; player = restored.player;
+    enemyArts = dungeon.enemies.map(e => e.kind);
+    dlog(`🗝️ De volta ao andar ${dungeon.floor}, do jeitinho que vocês deixaram.`);
+    updateHud(); updateDungeonButton(); return;
+  }
+  const gate = canEnterFreshFloor(S);
+  if (!gate.ok) { gateMessage(gate.reason); return; }
+  startFloor();
 }
 function leaveDungeon(msg) {
+  save(); // o estado do andar fica salvo até cruzar o portal
   dungeon = null; player = null;
-  $("#leave-dungeon").classList.add("hidden");
-  $("#enter-dungeon").textContent = "Entrar num andar novo";
+  updateDungeonButton();
   if (msg) toast(msg);
   switchTab("home"); render();
 }
 function move(dx, dy) {
-  if (!dungeon || inBattle) return;
+  if (!dungeon || inBattle || (S && isSleeping(S))) return;
   const nx = player.x + dx, ny = player.y + dy;
   if (!isWalkable(dungeon, nx, ny)) return;
   player.x = nx; player.y = ny;
@@ -302,18 +377,19 @@ function move(dx, dy) {
   const chest = dungeon.chests.find(c => !c.opened && c.x === nx && c.y === ny);
   if (chest) {
     chest.opened = true; S.chestsOpened++;
-    const charm = S.inv.amuleto ? 1.25 : 1;
-    const coins = Math.round(randInt(18, 40) * charm * (1 + dungeon.floor * 0.12));
+    const coins = chestCoins(dungeon.floor, !!S.inv.amuleto);
     S.coins += coins;
     if (Math.random() < 0.45) { const it = Math.random() < 0.5 ? "pocao" : "fruta"; S.inv[it] = (S.inv[it] || 0) + 1; dlog(`🧰 Baú! +🪙${coins} e ${ITEMS[it].icon} ${ITEMS[it].name}.`); }
     else dlog(`🧰 Baú! +🪙${coins} moedas.`);
     gainXp(5);
   }
   if (nx === dungeon.exit.x && ny === dungeon.exit.y) {
-    const bonus = 15 + dungeon.floor * 5;
-    S.coins += bonus; S.floor++;
-    dlog(`🌀 Portal! +🪙${bonus} de bônus. Próximo andar: ${S.floor}.`);
-    toast(`Andar concluído! +🪙${bonus}. Descendo ao andar ${S.floor}…`);
+    const bonus = claimPortal(dungeon); // uma vez só, mesmo se não puder descer
+    if (bonus !== null) {
+      S.coins += bonus; S.floor++;
+      dlog(`🌀 Portal! +🪙${bonus} de bônus. Próximo andar: ${S.floor}.`);
+      toast(`Andar concluído! +🪙${bonus}.`);
+    }
     save(); enterDungeon(); render(); return;
   }
   const foe = dungeon.enemies.find(e => e.alive && e.x === nx && e.y === ny);
@@ -496,18 +572,15 @@ function frame(now) {
       { kind: l.kind, colors: l.colors, stage: 0, t, mood: "happy", pose: "play" });
   }
   if (S && !$("#game-screen").classList.contains("hidden")) {
-    // decaimento suave das necessidades (tempo real)
-    const mins = (Date.now() - lastDecay) / 60000;
-    if (mins >= 1) {
-      lastDecay = Date.now();
-      S.hunger = clamp(S.hunger - mins * 0.6);
-      S.happy = clamp(S.happy - mins * 0.4 - (S.poops > 0 || S.clean < 25 ? mins * 0.8 : 0));
-      S.energy = clamp(S.energy + mins * 0.5);
-      S.clean = clamp(S.clean - mins * (0.5 + S.poops * 0.7));
-      if (S.poops < 3 && S.hunger > 35 && Math.random() < mins * 0.05) S.poops++;
+    // tempo real (mesma regra do jogo fechado), 1x por segundo
+    if (now - lastTick >= 1000) {
+      lastTick = now;
+      const { woke } = applyElapsed(S, Date.now());
+      if (woke) say("Acordei! Cochilo completo, energia de volta! ⚡");
       save(); render();
     }
-    const m = performance.now() < moodUntil ? mood
+    const m = isSleeping(S) ? "sleep"
+      : performance.now() < moodUntil ? mood
       : S.hunger < 20 || S.happy < 20 || S.clean < 20 || S.poops >= 2 ? "sad"
       : S.energy < 15 ? "sleep" : "ok";
     const activePose = performance.now() < poseUntil ? pose : null;
@@ -592,7 +665,14 @@ $("#reset-btn").addEventListener("click", () => {
 
 /* ---------- início ---------- */
 S = load();
-if (S) showGame(); else showStarter();
+if (S) {
+  const restored = restoreDungeonRun(S.dungeonRun);
+  if (restored) {
+    dungeon = restored.dungeon; player = restored.player;
+    enemyArts = dungeon.enemies.map(e => e.kind);
+  }
+  showGame();
+} else showStarter();
 requestAnimationFrame(frame);
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
