@@ -16,6 +16,9 @@ detalhes exagerados, clima sombrio e melancólico com cores vivas pontuais.
   qualquer franquia, não.
 - A direção vale para monstros, NPCs, cenários e interface, e entra a partir da
   próxima fase de arte — não foi aplicada nesta rodada de estabilização.
+- **Progressão visual com sentido**: o design de cada estágio é uma versão
+  maior e mais fantástica do mesmo ser (ver regra na Fase 1) — silhueta,
+  traços e tema evoluem de forma reconhecível, nunca trocam de criatura.
 
 ## Loop central
 
@@ -24,6 +27,15 @@ recrutar e colecionar > evoluir ou renascer mais forte.
 
 ## Fase 1 — Cuidado e evolução
 
+- **Progressão evolutiva com sentido (regra de design do dono).** Diferente de
+  Digimon, onde qualquer um pode virar qualquer outro conforme a influência
+  dos dados, aqui cada linha evolui de forma biologicamente/tematicamente
+  coerente: cada estágio é uma versão maior, mais madura e mais fantástica do
+  mesmo ser — por exemplo, cachorro → lobo → cerberus. Ramificações por
+  afinidade e formas de erro de cuidado continuam existindo, mas dentro da
+  mesma criatura/tema (o lobo treinado demais, o lobo negligenciado), nunca
+  uma troca arbitrária de espécie. E com imaginação: progressões que façam
+  sentido sem repetir as linhas de milhões de jogos que já existem.
 - Histórico de cuidado salvo; evolução por afinidade ponderada (atributos,
   disciplina, vínculo, peso, dieta, erros de cuidado, histórico de batalhas,
   descobertas na masmorra).

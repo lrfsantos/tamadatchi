@@ -313,3 +313,28 @@ do jogo não foram reexecutados (últimos resultados verdes na seção da revis�
 acima). Decisão tomada sozinho: encaixar Tamer/casinha/centro na Fase 4 (mundo/
 base/economia) e os cosméticos vendáveis na loja cosmética da seção "Depois",
 mantendo a regra sem pay-to-win para equipamento de treino.
+
+---
+
+# REGRA DE DESIGN REGISTRADA NO ROADMAP (27/12/2026, progressão evolutiva)
+
+O dono pediu que os designs dos bichinhos tenham **progressão com sentido**:
+diferente de Digimon, onde cada um pode se transformar em qualquer outro
+conforme a influência dos dados, aqui a linha evolui de forma coerente —
+exemplo dele: cachorro → lobo → cerberus. Cada estágio é uma versão maior e
+mais fantástica do mesmo ser, usando imaginação para não repetir o que já
+existe em milhões de jogos.
+
+O que foi feito nesta rodada: **só documentação, nada implementado.**
+
+- `ROADMAP.md`, Fase 1 — Cuidado e evolução, novo item no topo da fase:
+  **progressão evolutiva com sentido (regra de design do dono)** — coerência
+  biológica/temática da linha, ramificações por afinidade e formas de erro de
+  cuidado dentro da mesma criatura/tema, nunca troca arbitrária de espécie.
+- `ROADMAP.md`, Direção de arte, novo item: **progressão visual com sentido**
+  — silhueta, traços e tema evoluem de forma reconhecível entre estágios.
+
+Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
+nenhum código do jogo foi tocado, nenhum comportamento mudou e os testes do
+jogo não foram reexecutados (últimos resultados verdes na seção da revisão
+acima). Nenhum item anterior do roadmap foi removido.
