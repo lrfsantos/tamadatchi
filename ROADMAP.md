@@ -51,6 +51,13 @@ recrutar e colecionar > evoluir ou renascer mais forte.
   virar farm infinito nem apagar o que já foi feito. Descer de novo pelo mesmo
   caminho também deve ser possível.
 - Inimigos pausam em batalha, menus e fora da aba da masmorra.
+- **Perspectiva próxima com névoa de guerra (pedido do dono, 27/12/2026).**
+  Testar outra perspectiva na masmorra: câmera mais perto do bonequinho, não
+  uma visão de deus que já sabe onde estão todos os monstros e todo o ouro.
+  Fog of war / névoa de guerra escondendo o que ainda não foi visto, mistério
+  e surpresa a cada sala e a cada passo — dungeon crawler de verdade, em que
+  o jogador não sabe o que vem na próxima sala nem no próximo passo. O já
+  explorado pode ficar lembrado no mapa; o não explorado, não.
 
 ## Fase 2 — Cuidado e evolução
 

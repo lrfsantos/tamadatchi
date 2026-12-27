@@ -405,3 +405,48 @@ Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
 nenhum código do jogo foi tocado, nenhum comportamento mudou e nada do roadmap
 foi implementado. Publicação somente no branch `fix/fase-0`, sem merge na
 `main`.
+
+
+---
+
+# MASMORRA NO CELULAR + PERSPECTIVA COM NÉVOA (27/12/2026)
+
+Relato do dono: no celular a tela da dungeon não cabia — precisava rolar
+para ver quanto de gold ganhou e quanto de dano deu no monstro. E pedido de
+outra perspectiva: câmera mais perto do bonequinho, fog of war, sem saber
+onde estão monstros/ouro, mistério a cada sala/passo.
+
+## Correção (layout)
+
+- `index.html`: painel da masmorra troca `scroll-panel` por `dungeon-panel`.
+- `style.css`: painel com `overflow:hidden` em 100dvh, cabeçalho/HUD
+  compactos, canvas flexível ocupando o espaço restante, dica de controles
+  oculta no painel, d-pad menor (46px), log da masmorra com altura fixa
+  visível; modal de batalha limitado a `100dvh` sem rolagem, canvas
+  flexível e log de batalha (dano/ouro) sempre visível.
+- `sw.js`: CACHE `umbra-pals-v4` → `umbra-pals-v5`.
+
+## Roadmap
+
+- `ROADMAP.md`, Fase 1 — Mundo vivo: novo item **perspectiva próxima com
+  névoa de guerra** (câmera perto, fog of war, mistério/surpresa por sala e
+  passo), sem dropar nenhum item. Não implementado nesta rodada.
+
+## Testes executados
+
+```
+$ node tests/fase0.mjs
+fase0 OK — itens 1 a 5 / fase0 revisão OK — Parte A itens 1 a 4
+$ node tests/smoke.mjs
+smoke OK — dados e 200 masmorras conectadas
+```
+
+Orçamento de altura conferido por cálculo: em viewport 360×740 sobram
+~388px para o canvas e em 320×568 ~216px, sem rolagem (canvas flexível).
+
+Auditoria: sem navegador headless neste ambiente, o layout **não foi
+testado clique a clique em viewport móvel real** — precisa do teste do dono
+no Motorola antes do merge. Decisão sozinha: esconder a dica de controles
+dentro do painel da masmorra para ganhar altura (controles continuam
+óbvios pelo d-pad). Risco: em telas muito baixas o canvas fica pequeno,
+mas HUD, log e controles permanecem visíveis.
