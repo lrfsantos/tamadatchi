@@ -22,9 +22,12 @@ primeira abertura. Sem build, sem dependências: HTML, CSS e JavaScript puro.
 
 - **Criar seu monstro:** 3 linhas originais (Brumim, Cinzarel e Vazino), cada uma com
   3 estágios de evolução, nome próprio e atributos diferentes.
-- **Cuidar (estilo virtual pet):** alimentar, brincar, descansar e treinar
-  (minigame de reflexo que sobe o atributo escolhido). Fome, felicidade, energia e
-  vínculo mudam com o tempo e com as ações; o humor aparece no rosto do monstro.
+- **Cuidar (estilo Tamagotchi, tela de celular):** o monstro ocupa a tela do lar,
+  com poucos elementos por vez e menus separados (Lar, Masmorra, Loja e Menu →
+  Status/mochila, História, Configurações). Ações: alimentar, brincar, treinar
+  (minigame de reflexo), dar banho, limpar cocô e descansar — cada uma com sua
+  animação (mastigar, pular com a bolinha, socar o ar, espuma e bolhas, vassoura).
+  Fome, felicidade, energia, limpeza e vínculo mudam com o tempo e com as ações.
 - **Evoluir:** nos níveis 5 e 10, com vínculo ≥ 25 — forma nova, atributos maiores.
 - **Masmorra 2.5D explorável:** andares gerados proceduralmente (salas + corredores,
   sempre conectados), paredes com altura, sombras que vagam, baús, portal para o

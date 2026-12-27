@@ -1,6 +1,6 @@
 // Umbra Pals — lógica principal (pet virtual + masmorra + batalha + lojinha).
 import { LINES, ENEMIES, ITEMS, PREMIUM, EVOLVE_LEVELS, SAVE_KEY } from "./data.js";
-import { drawMonster, drawHomeScene } from "./art.js";
+import { drawMonster, drawHomeScene, drawPoop } from "./art.js";
 import { generateDungeon, isWalkable, drawDungeon } from "./dungeon.js";
 
 const $ = s => document.querySelector(s);
@@ -10,6 +10,7 @@ const randInt = (a, b) => Math.floor(rand(a, b + 1));
 
 let S = null;            // estado salvo
 let mood = "ok", moodUntil = 0;
+let pose = null, poseUntil = 0;
 let particles = [];
 let dungeon = null, player = null, enemyArts = [], inBattle = false, battle = null;
 let lastDecay = Date.now();
@@ -25,7 +26,7 @@ function newGame(lineId, name) {
     v: 1, lineId, name: name || l.stages[0].name, stage: 0,
     level: 1, xp: 0, coins: 60,
     hp: l.base.hp, maxHp: l.base.hp, atk: l.base.atk, def: l.base.def, spd: l.base.spd,
-    hunger: 80, happy: 70, energy: 90, bond: 10,
+    hunger: 80, happy: 70, energy: 90, bond: 10, clean: 85, poops: 0,
     inv: { fruta: 3, pocao: 2 },
     floor: 1, wins: 0, chestsOpened: 0,
   };
@@ -36,7 +37,11 @@ function load() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw);
-    return s && LINES.some(l => l.id === s.lineId) ? s : null;
+    if (!s || !LINES.some(l => l.id === s.lineId)) return null;
+    // saves antigos ganham os campos novos sem perder nada
+    if (typeof s.clean !== "number") s.clean = 85;
+    if (typeof s.poops !== "number") s.poops = 0;
+    return s;
   } catch { return null; }
 }
 
@@ -47,6 +52,7 @@ function toast(msg) {
 }
 function say(msg) { $("#speech").textContent = msg; }
 function setMood(m, secs = 2.5) { mood = m; moodUntil = performance.now() + secs * 1000; }
+function setPose(p, secs = 2.8) { pose = p; poseUntil = performance.now() + secs * 1000; }
 function burst(kind, n = 14) {
   for (let i = 0; i < n; i++) particles.push({
     kind, x: rand(0.35, 0.65), y: rand(0.35, 0.6),
@@ -85,8 +91,17 @@ function render() {
 
   const needs = [
     ["🍎 Fome", S.hunger, "hunger"], ["💗 Felicidade", S.happy, "happy"],
-    ["⚡ Energia", S.energy, "energy"], ["🤝 Vínculo", S.bond, "bond"],
+    ["⚡ Energia", S.energy, "energy"], ["🛁 Limpeza", S.clean, "clean"],
+    ["🤝 Vínculo", S.bond, "bond"],
   ];
+  $("#needs-mini").innerHTML = needs.map(([label, v, k]) => `
+    <div class="need-mini ${v < 25 ? "low" : ""}" title="${label}: ${Math.floor(v)}">
+      <div class="ico">${label.split(" ")[0]}</div>
+      <div class="track"><div class="fill-${k}" style="width:${clamp(v)}%"></div></div>
+    </div>`).join("");
+  const badge = $("#poop-badge");
+  badge.textContent = S.poops;
+  badge.classList.toggle("hidden", S.poops <= 0);
   $("#needs").innerHTML = needs.map(([label, v, k]) => `
     <div class="need"><div class="need-head"><span>${label}</span><span>${Math.floor(v)}</span></div>
     <div class="bar"><div class="fill-${k}" style="width:${clamp(v)}%"></div></div></div>`).join("");
@@ -142,7 +157,14 @@ const care = {
     S.hunger = clamp(S.hunger + (id === "bolo" ? 70 : 45));
     S.happy = clamp(S.happy + (id === "bolo" ? 25 : 8));
     S.bond = clamp(S.bond + 2); S.hp = Math.min(S.maxHp, S.hp + 4);
-    setMood("happy"); burst("heart"); say(id === "bolo" ? "BOLO ESTELAR! Melhor dia!" : "Nhac! Obrigado!");
+    setMood("happy", 3.2); setPose("eat", 3.2); burst("heart");
+    say(id === "bolo" ? "BOLO ESTELAR! Melhor dia!" : "Nhac! Obrigado!");
+    if (Math.random() < 0.45 && S.poops < 3) setTimeout(() => {
+      if (!S) return;
+      S.poops++; S.clean = clamp(S.clean - 12);
+      say("Ops… fiz cocô. 💩 Limpa pra mim?");
+      save(); render();
+    }, 3400);
   },
   play() {
     if (S.energy < 10) return say("Tô exausto… preciso descansar.");
@@ -150,13 +172,30 @@ const care = {
     S.energy = clamp(S.energy - 12); S.hunger = clamp(S.hunger - 6);
     S.happy = clamp(S.happy + (toy ? 26 : 16));
     S.bond = clamp(S.bond + (toy ? 6 : 4));
-    gainXp(4); setMood("happy", 3.5); burst("heart", 18);
+    gainXp(4); setMood("happy", 3.5); setPose("play", 3.5); burst("heart", 18);
     say(toy ? "O novelo infinito nunca acaba!" : "De novo, de novo!");
   },
   rest() {
     S.energy = clamp(S.energy + 55); S.hp = Math.min(S.maxHp, S.hp + Math.ceil(S.maxHp * 0.5));
     S.hunger = clamp(S.hunger - 10);
     setMood("sleep", 4); say("Só mais cinco minutinhos… zZ");
+  },
+  bath() {
+    if (S.clean > 94) return say("Já estou limpinho e cheiroso!");
+    S.clean = clamp(S.clean + 55); S.happy = clamp(S.happy + 10);
+    S.bond = clamp(S.bond + 3); S.energy = clamp(S.energy - 4);
+    setMood("happy", 3.5); setPose("bath", 3.5); burst("bubble", 18);
+    say("Espuma! Bolhas! Adoro banho! 🛁");
+  },
+  clean() {
+    if (S.poops <= 0) {
+      if (S.clean < 60) return say("O chão está limpo… mas eu queria um banho. 🛁");
+      setPose("clean", 2); return say("Está tudo limpinho por aqui! ✨");
+    }
+    S.poops = 0; S.clean = clamp(S.clean + 25);
+    S.happy = clamp(S.happy + 8); S.bond = clamp(S.bond + 3);
+    setMood("happy", 3); setPose("clean", 3); burst("sparkle", 16);
+    say("Obrigado! Agora sim, cheiroso de novo. ✨");
   },
   train() {
     if (S.energy < 18) return say("Sem energia pra treinar. Descanso ou elixir?");
@@ -194,7 +233,7 @@ function hitTrain() {
     else S[stat] += gain;
     gainXp(6 + gain * 3);
     $("#train-result").textContent = gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${gain}.`;
-    setMood("happy"); burst("star", 16);
+    setMood("happy", 3); setPose("train", 3); burst("star", 16);
   } else {
     gainXp(2);
     $("#train-result").textContent = "Errou a zona… mas valeu o esforço (+2 XP).";
@@ -210,7 +249,7 @@ function evolve() {
   S.stage++;
   S.maxHp += 14; S.hp = S.maxHp; S.atk += 4; S.def += 3; S.spd += 2;
   S.happy = 100; S.bond = clamp(S.bond + 10);
-  setMood("happy", 5); burst("star", 42); burst("heart", 22);
+  setMood("happy", 5); setPose("evolve", 5); burst("star", 42); burst("heart", 22);
   say(`Eu era ${before}… agora sou ${species().name}, ${species().title}!`);
   toast(`✨ ${before} evoluiu para ${species().name}!`);
   save(); render();
@@ -389,9 +428,11 @@ function battleAction(action) {
 }
 
 /* ---------- telas / abas ---------- */
+const SCREENS = ["home", "dungeon", "shop", "menu", "status", "story", "settings"];
 function switchTab(name) {
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
-  for (const n of ["home", "dungeon", "shop", "story"])
+  const navName = ["status", "story", "settings"].includes(name) ? "menu" : name;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === navName));
+  for (const n of SCREENS)
     $(`#tab-${n}`).classList.toggle("hidden", n !== name);
 }
 function showGame() {
@@ -400,61 +441,93 @@ function showGame() {
   say(`Oi! Sou ${S.name}. A gente vai explorar hoje?`);
   render();
 }
+let starterChoice = LINES[0].id;
+const STARTER_ICON = { brumim: "🌑", cinzarel: "🦊", vazino: "🪆" };
 function showStarter() {
   $("#game-screen").classList.add("hidden");
   $("#starter-screen").classList.remove("hidden");
-  let chosen = null;
-  $("#starter-list").innerHTML = "";
+  const list = $("#starter-list");
+  list.innerHTML = "";
   for (const l of LINES) {
     const btn = document.createElement("button");
-    btn.className = "starter"; btn.type = "button";
-    btn.innerHTML = `<canvas width="300" height="220"></canvas>
-      <h3>${l.stages[0].name}</h3><span class="chip">${l.stages[0].title}</span>
-      <p>${l.stages[0].desc}</p>
-      <p>❤️${l.base.hp} ⚔️${l.base.atk} 🛡️${l.base.def} 💨${l.base.spd}<br>
-      Evolui: ${l.stages.map(s => s.name).join(" → ")}</p>`;
+    btn.className = "starter" + (l.id === starterChoice ? " selected" : "");
+    btn.type = "button"; btn.dataset.line = l.id;
+    btn.innerHTML = `<span>${STARTER_ICON[l.id] || "👾"}</span>${l.stages[0].name}`;
     btn.addEventListener("click", () => {
-      chosen = l.id;
-      document.querySelectorAll(".starter").forEach(x => x.classList.toggle("selected", x === btn));
-      $("#start-btn").disabled = false;
+      starterChoice = l.id;
+      list.querySelectorAll(".starter").forEach(x => x.classList.toggle("selected", x === btn));
+      renderStarterInfo();
     });
-    $("#starter-list").appendChild(btn);
-    const c = btn.querySelector("canvas").getContext("2d");
-    drawHomeScene(c, 300, 220, 1.2);
-    drawMonster(c, 150, 196, 128, { kind: l.kind, colors: l.colors, stage: 0, t: 0.6, mood: "happy" });
+    list.appendChild(btn);
   }
+  renderStarterInfo();
+  $("#start-btn").disabled = false;
   $("#start-btn").onclick = () => {
-    if (!chosen) return;
-    S = newGame(chosen, $("#monster-name").value.trim());
+    S = newGame(starterChoice, $("#monster-name").value.trim());
     save(); showGame();
     toast(`🎉 ${S.name} agora é seu companheiro! Alimente, brinque, treine — depois explore a masmorra.`);
   };
 }
+function renderStarterInfo() {
+  const l = LINES.find(x => x.id === starterChoice);
+  $("#starter-info").innerHTML =
+    `<strong>${l.stages[0].name}</strong> <span class="chip">${l.stages[0].title}</span>
+     <p>${l.stages[0].desc}</p>
+     <p>❤️${l.base.hp} ⚔️${l.base.atk} 🛡️${l.base.def} 💨${l.base.spd} · Evolui: ${l.stages.map(x => x.name).join(" → ")}</p>`;
+}
 
 /* ---------- laço de animação ---------- */
+function fitCanvas(cv) {
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(200, Math.round(r.width * dpr));
+  const h = Math.max(200, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
 function frame(now) {
   const t = now / 1000;
+  if (!$("#starter-screen").classList.contains("hidden")) {
+    const sc = $("#starter-canvas"), sctx = sc.getContext("2d");
+    fitCanvas(sc);
+    drawHomeScene(sctx, sc.width, sc.height, t);
+    const l = LINES.find(x => x.id === starterChoice);
+    const size = Math.min(sc.width * 0.78, sc.height * 0.6);
+    drawMonster(sctx, sc.width / 2, sc.height * 0.74, size,
+      { kind: l.kind, colors: l.colors, stage: 0, t, mood: "happy", pose: "play" });
+  }
   if (S && !$("#game-screen").classList.contains("hidden")) {
     // decaimento suave das necessidades (tempo real)
     const mins = (Date.now() - lastDecay) / 60000;
     if (mins >= 1) {
       lastDecay = Date.now();
       S.hunger = clamp(S.hunger - mins * 0.6);
-      S.happy = clamp(S.happy - mins * 0.4);
+      S.happy = clamp(S.happy - mins * 0.4 - (S.poops > 0 || S.clean < 25 ? mins * 0.8 : 0));
       S.energy = clamp(S.energy + mins * 0.5);
+      S.clean = clamp(S.clean - mins * (0.5 + S.poops * 0.7));
+      if (S.poops < 3 && S.hunger > 35 && Math.random() < mins * 0.05) S.poops++;
       save(); render();
     }
     const m = performance.now() < moodUntil ? mood
-      : S.hunger < 20 || S.happy < 20 ? "sad" : S.energy < 15 ? "sleep" : "ok";
+      : S.hunger < 20 || S.happy < 20 || S.clean < 20 || S.poops >= 2 ? "sad"
+      : S.energy < 15 ? "sleep" : "ok";
+    const activePose = performance.now() < poseUntil ? pose : null;
     const hc = $("#home-canvas"), hctx = hc.getContext("2d");
+    fitCanvas(hc);
     drawHomeScene(hctx, hc.width, hc.height, t);
-    drawMonster(hctx, hc.width / 2, hc.height - 52, 205, { ...monsterArt(), t, mood: m });
+    const groundY = hc.height * 0.94;
+    const monsterSize = Math.min(hc.width * 0.82, hc.height * 0.74);
+    // cocôs espalhados no chão
+    const poopSpots = [[0.16, 0.965], [0.84, 0.955], [0.68, 0.985]];
+    for (let i = 0; i < Math.min(S.poops, 3); i++)
+      drawPoop(hctx, hc.width * poopSpots[i][0], hc.height * poopSpots[i][1], monsterSize * 0.34, t + i * 2);
+    drawMonster(hctx, hc.width / 2, groundY, monsterSize, { ...monsterArt(), t, mood: m, pose: activePose });
     particles = particles.filter(p => p.life > 0);
     for (const p of particles) {
       p.x += p.vx * 0.016; p.y += p.vy * 0.016; p.vy -= 0.0012; p.life -= 0.012;
       hctx.globalAlpha = clamp(p.life, 0, 1);
-      hctx.font = "22px system-ui";
-      hctx.fillText(p.kind === "heart" ? "💗" : "⭐", p.x * hc.width, p.y * hc.height);
+      hctx.font = `${Math.max(20, hc.width * 0.055)}px system-ui`;
+      const icon = { heart: "💗", star: "⭐", bubble: "🫧", sparkle: "✨" }[p.kind] || "⭐";
+      hctx.fillText(icon, p.x * hc.width, p.y * hc.height);
     }
     hctx.globalAlpha = 1;
 
@@ -485,6 +558,7 @@ function frame(now) {
 
 /* ---------- eventos ---------- */
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goto)));
 document.querySelectorAll("[data-action]").forEach(b =>
   b.addEventListener("click", () => { care[b.dataset.action](); save(); render(); }));
 $("#evolve-btn").addEventListener("click", evolve);

@@ -12,90 +12,76 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand"><span class="brand-mark" aria-hidden="true">◐</span>
-    <div><strong>Umbra Pals</strong><small>monstros &amp; masmorras</small></div>
-  </div>
-  <div class="wallet" aria-label="Moedas do jogo">🪙 <span id="coins">0</span></div>
-</header>
+<div class="phone">
 
-<main>
-  <!-- Escolha inicial -->
+  <!-- ===== CRIAR MONSTRO ===== -->
   <section id="starter-screen" class="screen hidden" aria-labelledby="starter-title">
-    <h1 id="starter-title">Um ovo rachou na penumbra…</h1>
-    <p class="lead">Escolha seu primeiro companheiro. Você vai alimentar, treinar, brincar e evoluir com ele — e explorar masmorras juntos.</p>
-    <div id="starter-list" class="starter-list"></div>
+    <header class="screen-head">
+      <h1 id="starter-title">Um ovo rachou na penumbra…</h1>
+      <p>Escolha seu companheiro. Você vai alimentar, treinar, brincar, dar banho e evoluir com ele.</p>
+    </header>
+    <div class="starter-stage">
+      <canvas id="starter-canvas" width="640" height="560" aria-label="Pré-visualização do monstro escolhido"></canvas>
+      <div id="starter-info" class="starter-info"></div>
+    </div>
+    <div id="starter-list" class="starter-list" role="group" aria-label="Escolher monstro"></div>
     <label class="name-field">Nome do seu monstro
       <input id="monster-name" maxlength="16" placeholder="Ex.: Bento" autocomplete="off">
     </label>
     <button id="start-btn" class="btn primary big" disabled>Começar a aventura</button>
   </section>
 
-  <!-- Jogo principal -->
+  <!-- ===== JOGO ===== -->
   <section id="game-screen" class="screen hidden">
-    <nav class="tabs" aria-label="Áreas do jogo">
-      <button class="tab active" data-tab="home">🏠 Lar</button>
-      <button class="tab" data-tab="dungeon">🗝️ Masmorra</button>
-      <button class="tab" data-tab="shop">🛒 Lojinha</button>
-      <button class="tab" data-tab="story">📖 História</button>
-    </nav>
 
-    <!-- LAR -->
-    <div id="tab-home" class="tab-panel">
-      <div class="home-grid">
-        <div class="stage-card">
-          <canvas id="home-canvas" width="640" height="420" aria-label="Seu monstro no lar"></canvas>
-          <div id="speech" class="speech" aria-live="polite">…</div>
-          <div class="monster-head">
-            <h2 id="monster-title">—</h2>
-            <span id="monster-stage" class="chip">—</span>
-            <span id="monster-level" class="chip gold">Nv. 1</span>
-          </div>
-          <div class="xpbar" aria-label="Experiência"><div id="xp-fill"></div><span id="xp-text"></span></div>
-          <button id="evolve-btn" class="btn evolve hidden">✨ Evoluir agora!</button>
+    <!-- LAR (tela principal, estilo Tamagotchi) -->
+    <div id="tab-home" class="tab-panel home-panel">
+      <header class="pet-head">
+        <div class="pet-id">
+          <strong id="monster-title">—</strong>
+          <small id="monster-stage">—</small>
         </div>
+        <span id="monster-level" class="chip gold">Nv. 1</span>
+        <span class="wallet" aria-label="Moedas do jogo">🪙 <span id="coins">0</span></span>
+      </header>
 
-        <div class="side">
-          <div class="card">
-            <h3>Como ele está</h3>
-            <div id="needs"></div>
-            <div id="stats" class="stats"></div>
-          </div>
-          <div class="card">
-            <h3>Cuidar</h3>
-            <div class="actions">
-              <button class="btn" data-action="feed">🍎 Alimentar</button>
-              <button class="btn" data-action="play">🧶 Brincar</button>
-              <button class="btn" data-action="train">🥊 Treinar</button>
-              <button class="btn" data-action="rest">🌙 Descansar</button>
-            </div>
-            <p id="care-hint" class="hint"></p>
-          </div>
-          <div class="card">
-            <h3>Mochila</h3>
-            <ul id="inventory" class="inventory"></ul>
-          </div>
-        </div>
+      <div class="stage">
+        <canvas id="home-canvas" width="640" height="640" aria-label="Seu monstro no lar"></canvas>
+        <div id="speech" class="speech" aria-live="polite">…</div>
+        <button id="evolve-btn" class="btn evolve hidden">✨ Evoluir agora!</button>
+      </div>
+
+      <div class="xpbar" aria-label="Experiência"><div id="xp-fill"></div><span id="xp-text"></span></div>
+
+      <div id="needs-mini" class="needs-mini" aria-label="Necessidades do monstro"></div>
+
+      <div class="care-grid" aria-label="Cuidar do monstro">
+        <button class="care-btn" data-action="feed"><span>🍎</span>Alimentar</button>
+        <button class="care-btn" data-action="play"><span>🧶</span>Brincar</button>
+        <button class="care-btn" data-action="train"><span>🥊</span>Treinar</button>
+        <button class="care-btn" data-action="bath"><span>🛁</span>Banho</button>
+        <button class="care-btn" data-action="clean"><span>🧹</span>Limpar<span id="poop-badge" class="badge hidden">0</span></button>
+        <button class="care-btn" data-action="rest"><span>🌙</span>Descansar</button>
       </div>
     </div>
 
     <!-- MASMORRA -->
-    <div id="tab-dungeon" class="tab-panel hidden">
-      <div class="dungeon-head">
+    <div id="tab-dungeon" class="tab-panel scroll-panel hidden">
+      <header class="screen-head row">
         <div>
-          <h2>Masmorra da Penumbra</h2>
-          <p class="hint">Andares gerados na hora. Colete baús, vença sombras e ache o portal. <span id="floor-label"></span></p>
+          <h2>🗝️ Masmorra da Penumbra</h2>
+          <p class="hint">Andares gerados na hora. <span id="floor-label"></span></p>
         </div>
-        <div class="dungeon-btns">
-          <button id="enter-dungeon" class="btn primary">Entrar num andar novo</button>
-          <button id="leave-dungeon" class="btn hidden">Voltar ao lar</button>
-        </div>
+      </header>
+      <div class="dungeon-btns">
+        <button id="enter-dungeon" class="btn primary">Entrar num andar novo</button>
+        <button id="leave-dungeon" class="btn hidden">Voltar ao lar</button>
       </div>
       <div class="dungeon-wrap">
-        <canvas id="dungeon-canvas" width="720" height="520" aria-label="Masmorra explorável"></canvas>
+        <canvas id="dungeon-canvas" width="720" height="620" aria-label="Masmorra explorável"></canvas>
         <div id="dungeon-hud" class="dungeon-hud hidden"></div>
       </div>
-      <p class="hint controls-hint">Mover: <kbd>W A S D</kbd> ou setas · no celular, use as setas abaixo. Encoste numa sombra para batalhar, num baú para abrir e no portal para descer.</p>
+      <p class="hint controls-hint">Mover: setas abaixo, ou <kbd>W A S D</kbd> no teclado. Encoste numa sombra para batalhar, num baú para abrir e no portal para descer.</p>
       <div class="dpad" aria-label="Controles de movimento">
         <span></span><button data-dir="up" aria-label="Mover para cima">▲</button><span></span>
         <button data-dir="left" aria-label="Mover para a esquerda">◀</button>
@@ -106,18 +92,51 @@
     </div>
 
     <!-- LOJINHA -->
-    <div id="tab-shop" class="tab-panel hidden">
-      <h2>Lojinha da Coruja</h2>
-      <p class="hint">Itens normais custam moedas ganhas explorando masmorras. A vitrine premium é só uma prévia do futuro — nenhum pagamento real existe neste protótipo.</p>
+    <div id="tab-shop" class="tab-panel scroll-panel hidden">
+      <header class="screen-head">
+        <h2>🛒 Lojinha da Coruja</h2>
+        <p class="hint">Itens normais custam moedas ganhas explorando masmorras. A vitrine premium é só prévia — nenhum pagamento real neste protótipo.</p>
+      </header>
       <h3>Itens do jogo</h3>
       <div id="shop-list" class="shop-list"></div>
       <h3>Vitrine premium <span class="chip">em breve</span></h3>
       <div id="premium-list" class="shop-list premium"></div>
     </div>
 
+    <!-- MENU -->
+    <div id="tab-menu" class="tab-panel scroll-panel hidden">
+      <header class="screen-head"><h2>☰ Menu</h2></header>
+      <nav class="menu-list" aria-label="Menus do jogo">
+        <button class="menu-item" data-goto="status"><span>📊</span><span><strong>Status e mochila</strong><small>Necessidades, atributos e itens</small></span><span class="chev">›</span></button>
+        <button class="menu-item" data-goto="story"><span>📖</span><span><strong>Modo História</strong><small>Capítulo 1 em desenvolvimento</small></span><span class="chev">›</span></button>
+        <button class="menu-item" data-goto="settings"><span>⚙️</span><span><strong>Configurações</strong><small>Progresso salvo e recomeçar</small></span><span class="chev">›</span></button>
+      </nav>
+    </div>
+
+    <!-- STATUS / MOCHILA -->
+    <div id="tab-status" class="tab-panel scroll-panel hidden">
+      <header class="screen-head row">
+        <button class="back-btn" data-goto="menu" aria-label="Voltar ao menu">‹</button>
+        <h2>📊 Status e mochila</h2>
+      </header>
+      <div class="card">
+        <h3>Como ele está</h3>
+        <div id="needs"></div>
+        <div id="stats" class="stats"></div>
+        <p id="care-hint" class="hint"></p>
+      </div>
+      <div class="card">
+        <h3>Mochila</h3>
+        <ul id="inventory" class="inventory"></ul>
+      </div>
+    </div>
+
     <!-- HISTÓRIA -->
-    <div id="tab-story" class="tab-panel hidden">
-      <h2>Modo História</h2>
+    <div id="tab-story" class="tab-panel scroll-panel hidden">
+      <header class="screen-head row">
+        <button class="back-btn" data-goto="menu" aria-label="Voltar ao menu">‹</button>
+        <h2>📖 Modo História</h2>
+      </header>
       <article class="story-card">
         <p class="chip gold">Capítulo 1 · em desenvolvimento</p>
         <h3>A Porta Sem Sombra</h3>
@@ -132,17 +151,33 @@
       </article>
     </div>
 
-    <footer class="foot">
-      <span>Progresso salvo neste aparelho.</span>
-      <button id="reset-btn" class="linklike">Recomeçar do zero</button>
-    </footer>
+    <!-- CONFIGURAÇÕES -->
+    <div id="tab-settings" class="tab-panel scroll-panel hidden">
+      <header class="screen-head row">
+        <button class="back-btn" data-goto="menu" aria-label="Voltar ao menu">‹</button>
+        <h2>⚙️ Configurações</h2>
+      </header>
+      <div class="card">
+        <h3>Progresso</h3>
+        <p class="hint">Seu monstro, moedas e progresso ficam salvos neste aparelho, mesmo fechando o jogo.</p>
+        <button id="reset-btn" class="btn danger">Recomeçar do zero</button>
+      </div>
+    </div>
+
+    <!-- Navegação inferior -->
+    <nav class="bottom-nav" aria-label="Áreas do jogo">
+      <button class="tab active" data-tab="home"><span>🏠</span>Lar</button>
+      <button class="tab" data-tab="dungeon"><span>🗝️</span>Masmorra</button>
+      <button class="tab" data-tab="shop"><span>🛒</span>Loja</button>
+      <button class="tab" data-tab="menu"><span>☰</span>Menu</button>
+    </nav>
   </section>
-</main>
+</div>
 
 <!-- Treino -->
 <div id="train-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="train-title">
   <div class="modal-card">
-    <h3 id="train-title">Treino de reflexo</h3>
+    <h3 id="train-title">🥊 Treino de reflexo</h3>
     <p>Pare a agulha na zona dourada. Quanto mais perto do centro, mais o atributo sobe.</p>
     <label>Atributo
       <select id="train-stat">
@@ -163,7 +198,7 @@
 <div id="battle-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="battle-title">
   <div class="modal-card battle">
     <h3 id="battle-title">Uma sombra aparece!</h3>
-    <canvas id="battle-canvas" width="560" height="260"></canvas>
+    <canvas id="battle-canvas" width="560" height="300"></canvas>
     <div class="battle-bars">
       <div><span id="battle-mine-name"></span><div class="bar hp"><div id="battle-mine-fill"></div></div><small id="battle-mine-text"></small></div>
       <div><span id="battle-foe-name"></span><div class="bar foe"><div id="battle-foe-fill"></div></div><small id="battle-foe-text"></small></div>

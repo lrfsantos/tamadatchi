@@ -12,15 +12,37 @@ function tri(ctx, x1, y1, x2, y2, x3, y3, color) {
 }
 
 export function drawMonster(ctx, x, y, size, m) {
-  const { kind, colors: c, stage = 0, t = 0, mood = "ok" } = m;
+  const { kind, colors: c, stage = 0, t = 0, mood = "ok", pose = null } = m;
   const s = size / 100;
-  const bounce = Math.sin(t * 3) * 3 * s;
+  // animações por ação: brincar pula, treinar soca o ar, comer mastiga, banho balança
+  let bounce = Math.sin(t * 3) * 3 * s;
+  let tilt = 0;
+  if (pose === "play") { bounce = -Math.abs(Math.sin(t * 7)) * 24 * s; tilt = Math.sin(t * 7) * 0.09; }
+  if (pose === "train") { bounce = -Math.abs(Math.sin(t * 9)) * 7 * s; tilt = Math.sin(t * 9) * 0.06; }
+  if (pose === "bath") { bounce = Math.sin(t * 6) * 4 * s; tilt = Math.sin(t * 6) * 0.07; }
+  if (pose === "eat") bounce = Math.abs(Math.sin(t * 8)) * 4 * s;
+  if (pose === "evolve") bounce = -Math.abs(Math.sin(t * 5)) * 12 * s;
   const blink = (t % 3.4) > 3.25;
   ctx.save();
   ctx.translate(x, y);
-  // sombra no chão
-  ellipse(ctx, 0, 2 * s, 34 * s, 8 * s, "rgba(0,0,0,.35)");
+  // sombra no chão (encolhe quando pula)
+  const air = Math.min(1, Math.abs(bounce) / (24 * s));
+  ellipse(ctx, 0, 2 * s, 34 * s * (1 - air * 0.35), 8 * s, `rgba(0,0,0,${0.35 - air * 0.15})`);
+  if (pose === "evolve") { // anel de luz da evolução
+    ctx.strokeStyle = `rgba(245,196,81,${0.55 + 0.4 * Math.sin(t * 8)})`;
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath(); ctx.ellipse(0, -4 * s, (46 + Math.sin(t * 8) * 7) * s, 13 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,233,168,.8)"; ctx.lineWidth = 2.4 * s;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + t * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 44 * s, -52 * s + Math.sin(a) * 44 * s);
+      ctx.lineTo(Math.cos(a) * 58 * s, -52 * s + Math.sin(a) * 58 * s);
+      ctx.stroke();
+    }
+  }
   ctx.translate(0, bounce);
+  ctx.rotate(tilt);
 
   const grown = 1 + stage * 0.16;
   ctx.scale(grown, grown);
@@ -72,16 +94,45 @@ export function drawMonster(ctx, x, y, size, m) {
   ctx.bezierCurveTo(r * 0.7, ey - r * 1.5, r * 1.6, ey - r * 0.4, 0, ey + r);
   ctx.fill();
 
-  // braços
-  const wave = mood === "happy" ? Math.sin(t * 10) * 10 * s : Math.sin(t * 3) * 4 * s;
+  // braços (pose muda o gesto: socos no treino, segurando comida, varrendo, comemorando)
+  const wave = mood === "happy" || pose === "play" ? Math.sin(t * 10) * 10 * s : Math.sin(t * 3) * 4 * s;
+  const up = mood === "happy" || pose === "play" || pose === "evolve" ? 16 * s : 0;
+  let handL = [-40 * s, -30 * s - up - wave], handR = [40 * s, -30 * s - up + wave];
+  if (pose === "train") { // socos alternados para a frente
+    const p = Math.sin(t * 9);
+    handL = [-38 * s, -52 * s - Math.max(0, p) * 14 * s];
+    handR = [38 * s, -52 * s - Math.max(0, -p) * 14 * s];
+  } else if (pose === "eat") { // mãozinhas segurando a comida perto da boca
+    handL = [-13 * s, -62 * s]; handR = [13 * s, -62 * s];
+  } else if (pose === "clean") { // segurando a vassoura, varrendo de um lado ao outro
+    const sweep = Math.sin(t * 6) * 16 * s;
+    handL = [-30 * s + sweep * 0.4, -44 * s]; handR = [6 * s + sweep, -34 * s];
+  } else if (pose === "bath") { // esfregando a cabeça
+    handL = [-30 * s, -92 * s + Math.sin(t * 8) * 5 * s];
+    handR = [30 * s, -92 * s - Math.sin(t * 8) * 5 * s];
+  }
   ctx.strokeStyle = c.body; ctx.lineWidth = 10 * s; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(-26 * s, -48 * s); ctx.lineTo(-40 * s, -30 * s - (mood === "happy" ? 16 * s + wave : 0)); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(26 * s, -48 * s); ctx.lineTo(40 * s, -30 * s - (mood === "happy" ? 16 * s - wave : 0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-26 * s, -48 * s); ctx.lineTo(handL[0], handL[1]); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(26 * s, -48 * s); ctx.lineTo(handR[0], handR[1]); ctx.stroke();
   // garrinhas
   ctx.strokeStyle = c.accent; ctx.lineWidth = 2.4 * s;
-  for (const dir of [-1, 1]) for (let i = -1; i <= 1; i++) {
-    const hx = dir * 40 * s, hy = -30 * s - (mood === "happy" ? 16 * s : 0);
+  for (const [hx, hy] of [handL, handR]) for (let i = -1; i <= 1; i++) {
+    const dir = hx < 0 ? -1 : 1;
     ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + dir * 5 * s, hy + 6 * s + i * 3 * s); ctx.stroke();
+  }
+  if (pose === "clean") { // vassoura
+    const sweep = Math.sin(t * 6) * 16 * s;
+    ctx.strokeStyle = "#a9743f"; ctx.lineWidth = 5 * s;
+    ctx.beginPath(); ctx.moveTo(-30 * s + sweep * 0.4, -56 * s); ctx.lineTo(16 * s + sweep, -6 * s); ctx.stroke();
+    ctx.fillStyle = "#f5c451";
+    ctx.beginPath();
+    ctx.moveTo(16 * s + sweep, -14 * s); ctx.lineTo(34 * s + sweep, 0); ctx.lineTo(2 * s + sweep, 0);
+    ctx.closePath(); ctx.fill();
+  }
+  if (pose === "play") { // bolinha quicando ao lado
+    const bx = 52 * s, by = -Math.abs(Math.sin(t * 7 + 1)) * 34 * s - 8 * s;
+    ellipse(ctx, bx, by, 10 * s, 10 * s, "#ff7a9c");
+    ellipse(ctx, bx - 3 * s, by - 3 * s, 3.4 * s, 3.4 * s, "#ffd3df");
   }
 
   // cabeça
@@ -117,7 +168,7 @@ export function drawMonster(ctx, x, y, size, m) {
     ellipse(ctx, 0, hy, 15 * s, 15 * s, "#fff");
     ellipse(ctx, Math.sin(t * 1.3) * 5 * s, hy, 7 * s, 7 * s, c.eye);
     ellipse(ctx, Math.sin(t * 1.3) * 5 * s, hy, 3.4 * s, 3.4 * s, "#0d0b1a");
-  } else if (blink || mood === "sleep") {
+  } else if (blink || mood === "sleep" || pose === "bath" || pose === "eat") {
     ctx.strokeStyle = c.eye; ctx.lineWidth = 3 * s; ctx.lineCap = "round";
     for (const dir of [-1, 1]) {
       ctx.beginPath(); ctx.moveTo(dir * 15 * s, hy - 2 * s); ctx.lineTo(dir * 5 * s, hy - 2 * s); ctx.stroke();
@@ -134,7 +185,15 @@ export function drawMonster(ctx, x, y, size, m) {
   ctx.strokeStyle = kind === "doll" || kind === "fox" ? c.accent : "#0d0b1a";
   ctx.lineWidth = 2.6 * s; ctx.lineCap = "round";
   ctx.beginPath();
-  if (mood === "happy") ctx.arc(0, hy + 7 * s, 8 * s, 0.15 * Math.PI, 0.85 * Math.PI);
+  if (pose === "eat") { // boca abrindo e fechando, mastigando
+    const open = 3 + Math.abs(Math.sin(t * 8)) * 6;
+    ellipse(ctx, 0, hy + 10 * s, 7 * s, open * s, "#0d0b1a");
+    ellipse(ctx, 0, hy + 13 * s, 4 * s, open * 0.45 * s, "#ff7a9c");
+  }
+  else if (pose === "train") { // boca de esforço
+    ctx.arc(0, hy + 12 * s, 6 * s, 1.1 * Math.PI, 1.9 * Math.PI);
+  }
+  else if (mood === "happy" || pose === "play" || pose === "bath") ctx.arc(0, hy + 7 * s, 8 * s, 0.15 * Math.PI, 0.85 * Math.PI);
   else if (mood === "sad") ctx.arc(0, hy + 16 * s, 7 * s, 1.15 * Math.PI, 1.85 * Math.PI);
   else if (mood === "sleep") { ellipse(ctx, 0, hy + 10 * s, 3.4 * s, 4.2 * s, "#0d0b1a"); }
   else ctx.arc(0, hy + 6 * s, 6 * s, 0.2 * Math.PI, 0.8 * Math.PI);
@@ -143,6 +202,46 @@ export function drawMonster(ctx, x, y, size, m) {
   if ((kind === "imp" || kind === "fox") && stage >= 1) {
     tri(ctx, -8 * s, hy + 10 * s, -5 * s, hy + 10 * s, -6.5 * s, hy + 16 * s, "#fff");
     tri(ctx, 8 * s, hy + 10 * s, 5 * s, hy + 10 * s, 6.5 * s, hy + 16 * s, "#fff");
+  }
+  // elementos da ação
+  if (pose === "eat") { // comidinha nas mãos, diminuindo a cada mordida
+    const bite = 1 - ((t * 0.55) % 1) * 0.55;
+    ellipse(ctx, 0, -60 * s, 11 * s * bite, 10 * s * bite, "#ff6b6b");
+    ellipse(ctx, -3.5 * s, -64 * s, 3 * s, 3 * s, "#ffb0b0");
+    ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 2.4 * s;
+    ctx.beginPath(); ctx.moveTo(0, -68 * s); ctx.quadraticCurveTo(2 * s, -74 * s, 6 * s, -75 * s); ctx.stroke();
+    ellipse(ctx, 8 * s, -74 * s, 5 * s, 2.6 * s, "#5fd68a");
+  }
+  if (pose === "bath") { // espuma na cabeça + bolhas subindo
+    ctx.fillStyle = "rgba(255,255,255,.92)";
+    for (const [fx, fy, fr] of [[-16, -104, 10], [0, -110, 12], [16, -104, 10], [-7, -100, 8], [8, -100, 8]])
+      { ctx.beginPath(); ctx.arc(fx * s, fy * s, fr * s, 0, Math.PI * 2); ctx.fill(); }
+    ctx.strokeStyle = "rgba(191,232,255,.9)"; ctx.lineWidth = 1.8 * s;
+    for (let i = 0; i < 9; i++) {
+      const bx = Math.sin(i * 2.4 + t * 1.5) * 42 * s;
+      const by = -((t * 26 + i * 23) % 120) * s;
+      ctx.beginPath(); ctx.arc(bx, by, (3.5 + (i % 3) * 1.8) * s, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  if (pose === "train") { // gotinhas de suor voando
+    ctx.fillStyle = "#6fc3ff";
+    for (let i = 0; i < 5; i++) {
+      const a = t * 4 + i * 1.26;
+      ellipse(ctx, Math.cos(a) * 38 * s, hy - 14 * s + Math.sin(a) * 12 * s, 2.6 * s, 3.6 * s, "#6fc3ff");
+    }
+  }
+  if (pose === "clean" || pose === "bath") { // brilhinhos de limpo
+    ctx.fillStyle = "#ffe9a8";
+    for (let i = 0; i < 6; i++) {
+      const a = t * 2.2 + i * 1.05;
+      const px = Math.cos(a) * 44 * s, py = -58 * s + Math.sin(a) * 40 * s;
+      const r = (2.6 + Math.abs(Math.sin(t * 5 + i)) * 2.6) * s;
+      ctx.beginPath();
+      ctx.moveTo(px, py - r); ctx.lineTo(px + r * 0.35, py - r * 0.35); ctx.lineTo(px + r, py);
+      ctx.lineTo(px + r * 0.35, py + r * 0.35); ctx.lineTo(px, py + r); ctx.lineTo(px - r * 0.35, py + r * 0.35);
+      ctx.lineTo(px - r, py); ctx.lineTo(px - r * 0.35, py - r * 0.35);
+      ctx.closePath(); ctx.fill();
+    }
   }
   if (mood === "sleep") {
     ctx.fillStyle = "#b9b0d9"; ctx.font = `700 ${16 * s}px system-ui`;
@@ -154,6 +253,10 @@ export function drawMonster(ctx, x, y, size, m) {
 }
 
 export function drawHomeScene(ctx, w, h, t) {
+  // cena desenhada num palco de referência e esticada para a tela real
+  ctx.save();
+  ctx.scale(w / 640, h / 480);
+  w = 640; h = 480;
   const sky = ctx.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, "#241d4d"); sky.addColorStop(0.65, "#17142c"); sky.addColorStop(1, "#100d22");
   ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
@@ -200,4 +303,20 @@ export function drawHomeScene(ctx, w, h, t) {
     ellipse(ctx, x, y, 2.4, 2.4, "#ffe9a8");
   }
   ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// Cocôzinho no chão do lar (limpar com o botão Limpar).
+export function drawPoop(ctx, x, y, size, t = 0) {
+  const s = size / 100;
+  ellipse(ctx, x, y, 20 * s, 6 * s, "rgba(0,0,0,.3)");
+  ellipse(ctx, x, y - 7 * s, 17 * s, 10 * s, "#7a4a21");
+  ellipse(ctx, x, y - 16 * s, 12 * s, 9 * s, "#8f5a2a");
+  ellipse(ctx, x + 2 * s, y - 24 * s, 7 * s, 7 * s, "#a9743f");
+  // mosquinhas orbitando
+  ctx.fillStyle = "#2b2350";
+  for (let i = 0; i < 3; i++) {
+    const a = t * 5 + i * 2.1;
+    ellipse(ctx, x + Math.cos(a) * 24 * s, y - 26 * s + Math.sin(a * 1.7) * 7 * s, 2.4 * s, 2.4 * s, "#2b2350");
+  }
 }
