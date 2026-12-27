@@ -1,0 +1,526 @@
+// Umbra Pals — lógica principal (pet virtual + masmorra + batalha + lojinha).
+import { LINES, ENEMIES, ITEMS, PREMIUM, EVOLVE_LEVELS, SAVE_KEY } from "./data.js";
+import { drawMonster, drawHomeScene } from "./art.js";
+import { generateDungeon, isWalkable, drawDungeon } from "./dungeon.js";
+
+const $ = s => document.querySelector(s);
+const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+
+let S = null;            // estado salvo
+let mood = "ok", moodUntil = 0;
+let particles = [];
+let dungeon = null, player = null, enemyArts = [], inBattle = false, battle = null;
+let lastDecay = Date.now();
+
+function line() { return LINES.find(l => l.id === S.lineId); }
+function species() { return line().stages[S.stage]; }
+function monsterArt() { const l = line(); return { kind: l.kind, colors: l.colors, stage: S.stage }; }
+function xpNeed(level) { return 40 + level * 30; }
+
+function newGame(lineId, name) {
+  const l = LINES.find(x => x.id === lineId);
+  return {
+    v: 1, lineId, name: name || l.stages[0].name, stage: 0,
+    level: 1, xp: 0, coins: 60,
+    hp: l.base.hp, maxHp: l.base.hp, atk: l.base.atk, def: l.base.def, spd: l.base.spd,
+    hunger: 80, happy: 70, energy: 90, bond: 10,
+    inv: { fruta: 3, pocao: 2 },
+    floor: 1, wins: 0, chestsOpened: 0,
+  };
+}
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {} }
+function load() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    return s && LINES.some(l => l.id === s.lineId) ? s : null;
+  } catch { return null; }
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = $("#toast"); el.textContent = msg; el.classList.remove("hidden");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+}
+function say(msg) { $("#speech").textContent = msg; }
+function setMood(m, secs = 2.5) { mood = m; moodUntil = performance.now() + secs * 1000; }
+function burst(kind, n = 14) {
+  for (let i = 0; i < n; i++) particles.push({
+    kind, x: rand(0.35, 0.65), y: rand(0.35, 0.6),
+    vx: rand(-0.05, 0.05), vy: rand(-0.16, -0.05), life: 1,
+  });
+}
+
+function gainXp(n) {
+  S.xp += n;
+  while (S.xp >= xpNeed(S.level)) {
+    S.xp -= xpNeed(S.level); S.level++;
+    S.maxHp += 4; S.hp = Math.min(S.maxHp, S.hp + 10);
+    S.atk += 1; S.def += 1; if (S.level % 2 === 0) S.spd += 1;
+    toast(`⭐ ${S.name} subiu para o nível ${S.level}!`);
+    burst("star", 20);
+  }
+}
+function canEvolve() {
+  return S.stage < 2 && S.level >= EVOLVE_LEVELS[S.stage] && S.bond >= 25;
+}
+
+/* ---------- renderização da interface ---------- */
+function render() {
+  if (!S) return;
+  $("#coins").textContent = S.coins;
+  $("#monster-title").textContent = `${S.name}`;
+  $("#monster-stage").textContent = `${species().name} · ${species().title}`;
+  $("#monster-level").textContent = `Nv. ${S.level}`;
+  $("#xp-fill").style.width = `${(S.xp / xpNeed(S.level)) * 100}%`;
+  $("#xp-text").textContent = `XP ${S.xp} / ${xpNeed(S.level)}`;
+  $("#evolve-btn").classList.toggle("hidden", !canEvolve());
+  if (S.stage < 2 && !canEvolve()) {
+    $("#care-hint").textContent =
+      `Para evoluir: nível ${EVOLVE_LEVELS[S.stage]} e vínculo 25 (atual: nível ${S.level}, vínculo ${Math.floor(S.bond)}).`;
+  } else $("#care-hint").textContent = "";
+
+  const needs = [
+    ["🍎 Fome", S.hunger, "hunger"], ["💗 Felicidade", S.happy, "happy"],
+    ["⚡ Energia", S.energy, "energy"], ["🤝 Vínculo", S.bond, "bond"],
+  ];
+  $("#needs").innerHTML = needs.map(([label, v, k]) => `
+    <div class="need"><div class="need-head"><span>${label}</span><span>${Math.floor(v)}</span></div>
+    <div class="bar"><div class="fill-${k}" style="width:${clamp(v)}%"></div></div></div>`).join("");
+  $("#stats").innerHTML = [
+    ["❤️ Vida", `${Math.ceil(S.hp)}/${S.maxHp}`], ["⚔️ Ataque", S.atk],
+    ["🛡️ Defesa", S.def], ["💨 Veloc.", S.spd],
+  ].map(([k, v]) => `<div><b>${v}</b><small>${k}</small></div>`).join("");
+
+  const inv = Object.entries(S.inv).filter(([, q]) => q > 0);
+  $("#inventory").innerHTML = inv.length
+    ? inv.map(([id, q]) => `<li><span>${ITEMS[id].icon} ${ITEMS[id].name}</span><b>×${q}</b></li>`).join("")
+    : `<li><span>Mochila vazia — passe na lojinha.</span></li>`;
+  renderShop();
+  updateHud();
+}
+
+function renderShop() {
+  $("#shop-list").innerHTML = Object.entries(ITEMS).map(([id, it]) => {
+    const owned = S.inv[id] || 0;
+    const permanent = it.use === "toy" || it.use === "charm";
+    return `<article class="shop-item">
+      <span class="icon">${it.icon}</span><h3>${it.name}</h3><p>${it.desc}</p>
+      <span class="price">🪙 ${it.price}${owned ? ` · você tem ${owned}` : ""}</span>
+      <button class="btn" data-buy="${id}" ${S.coins < it.price || (permanent && owned) ? "disabled" : ""}>
+        ${permanent && owned ? "Já é seu" : "Comprar"}</button></article>`;
+  }).join("");
+  $("#premium-list").innerHTML = PREMIUM.map(p => `
+    <article class="shop-item"><span class="icon">${p.icon}</span><h3>${p.name}</h3><p>${p.desc}</p>
+    <button class="btn" disabled>Em breve</button></article>`).join("");
+  document.querySelectorAll("[data-buy]").forEach(b =>
+    b.addEventListener("click", () => buy(b.dataset.buy)));
+}
+function buy(id) {
+  const it = ITEMS[id];
+  if (S.coins < it.price) return toast("Moedas insuficientes — explore uma masmorra!");
+  S.coins -= it.price; S.inv[id] = (S.inv[id] || 0) + 1;
+  toast(`${it.icon} ${it.name} na mochila!`);
+  save(); render();
+}
+
+/* ---------- cuidar ---------- */
+function useItem(id) {
+  if (!S.inv[id]) return false;
+  S.inv[id]--; if (S.inv[id] <= 0) delete S.inv[id];
+  return true;
+}
+const care = {
+  feed() {
+    if (S.hunger > 92) return say("Estou cheio… guarda pra depois?");
+    const id = S.inv.bolo && S.hunger < 45 ? "bolo" : (S.inv.fruta ? "fruta" : (S.inv.bolo ? "bolo" : null));
+    if (!id) { say("Não tem comida na mochila…"); return toast("Compre Fruta da Penumbra na lojinha (🪙15)."); }
+    useItem(id);
+    S.hunger = clamp(S.hunger + (id === "bolo" ? 70 : 45));
+    S.happy = clamp(S.happy + (id === "bolo" ? 25 : 8));
+    S.bond = clamp(S.bond + 2); S.hp = Math.min(S.maxHp, S.hp + 4);
+    setMood("happy"); burst("heart"); say(id === "bolo" ? "BOLO ESTELAR! Melhor dia!" : "Nhac! Obrigado!");
+  },
+  play() {
+    if (S.energy < 10) return say("Tô exausto… preciso descansar.");
+    const toy = !!S.inv.novelo;
+    S.energy = clamp(S.energy - 12); S.hunger = clamp(S.hunger - 6);
+    S.happy = clamp(S.happy + (toy ? 26 : 16));
+    S.bond = clamp(S.bond + (toy ? 6 : 4));
+    gainXp(4); setMood("happy", 3.5); burst("heart", 18);
+    say(toy ? "O novelo infinito nunca acaba!" : "De novo, de novo!");
+  },
+  rest() {
+    S.energy = clamp(S.energy + 55); S.hp = Math.min(S.maxHp, S.hp + Math.ceil(S.maxHp * 0.5));
+    S.hunger = clamp(S.hunger - 10);
+    setMood("sleep", 4); say("Só mais cinco minutinhos… zZ");
+  },
+  train() {
+    if (S.energy < 18) return say("Sem energia pra treinar. Descanso ou elixir?");
+    if (S.hunger < 15) return say("Barriga vazia não treina ninguém…");
+    openTrain();
+  },
+};
+
+/* treino: minigame de reflexo */
+let trainAnim = null, trainPos = 0, trainDir = 1;
+function openTrain() {
+  $("#train-modal").classList.remove("hidden");
+  $("#train-result").textContent = "";
+  trainPos = 0; trainDir = 1;
+  cancelAnimationFrame(trainAnim);
+  const step = () => {
+    trainPos += trainDir * 1.7;
+    if (trainPos > 100 || trainPos < 0) trainDir *= -1;
+    trainPos = clamp(trainPos);
+    $("#train-needle").style.left = `calc(${trainPos}% - 3px)`;
+    trainAnim = requestAnimationFrame(step);
+  };
+  step();
+}
+function closeTrain() { cancelAnimationFrame(trainAnim); $("#train-modal").classList.add("hidden"); }
+function hitTrain() {
+  cancelAnimationFrame(trainAnim);
+  const dist = Math.abs(trainPos - 50);
+  const stat = $("#train-stat").value;
+  const gain = dist <= 3 ? 3 : dist <= 8 ? 2 : dist <= 18 ? 1 : 0;
+  S.energy = clamp(S.energy - 18); S.hunger = clamp(S.hunger - 10);
+  S.bond = clamp(S.bond + 2);
+  if (gain > 0) {
+    if (stat === "hp") { S.maxHp += gain * 2; S.hp += gain * 2; }
+    else S[stat] += gain;
+    gainXp(6 + gain * 3);
+    $("#train-result").textContent = gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${gain}.`;
+    setMood("happy"); burst("star", 16);
+  } else {
+    gainXp(2);
+    $("#train-result").textContent = "Errou a zona… mas valeu o esforço (+2 XP).";
+    setMood("sad", 1.6);
+  }
+  save(); render();
+  setTimeout(closeTrain, 1300);
+}
+
+function evolve() {
+  if (!canEvolve()) return;
+  const before = species().name;
+  S.stage++;
+  S.maxHp += 14; S.hp = S.maxHp; S.atk += 4; S.def += 3; S.spd += 2;
+  S.happy = 100; S.bond = clamp(S.bond + 10);
+  setMood("happy", 5); burst("star", 42); burst("heart", 22);
+  say(`Eu era ${before}… agora sou ${species().name}, ${species().title}!`);
+  toast(`✨ ${before} evoluiu para ${species().name}!`);
+  save(); render();
+}
+
+/* ---------- masmorra ---------- */
+function dlog(msg) {
+  const el = $("#dungeon-log");
+  el.innerHTML += `<p>${msg}</p>`;
+  el.scrollTop = el.scrollHeight;
+}
+function updateHud() {
+  const hud = $("#dungeon-hud");
+  if (!dungeon || !S) { hud.classList.add("hidden"); return; }
+  hud.classList.remove("hidden");
+  hud.textContent = `Andar ${dungeon.floor} · ❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🪙 ${S.coins}`;
+  $("#floor-label").textContent = `Você está no andar ${dungeon.floor}. Vitórias: ${S.wins}.`;
+}
+function enterDungeon() {
+  if (S.hp <= 5) { toast("Seu monstro está muito machucado — descanse ou use uma poção."); return; }
+  if (S.energy < 10) { toast("Sem energia para explorar — descanse no lar."); return; }
+  dungeon = generateDungeon(S.floor);
+  player = { x: dungeon.start.x, y: dungeon.start.y, px: dungeon.start.x, py: dungeon.start.y };
+  enemyArts = dungeon.enemies.map(() => {
+    const pool = ENEMIES.slice(0, Math.min(ENEMIES.length, 2 + Math.ceil(S.floor / 2)));
+    const base = pool[randInt(0, pool.length - 1)];
+    return { ...base };
+  });
+  dungeon.enemies.forEach((e, i) => { e.kind = enemyArts[i]; });
+  $("#enter-dungeon").textContent = "Gerar outro andar";
+  $("#leave-dungeon").classList.remove("hidden");
+  $("#dungeon-log").innerHTML = "";
+  dlog(`🗝️ Você e ${S.name} descem ao andar ${dungeon.floor}. Ache o portal, abra baús, evite ou vença as sombras.`);
+  updateHud();
+}
+function leaveDungeon(msg) {
+  dungeon = null; player = null;
+  $("#leave-dungeon").classList.add("hidden");
+  $("#enter-dungeon").textContent = "Entrar num andar novo";
+  if (msg) toast(msg);
+  switchTab("home"); render();
+}
+function move(dx, dy) {
+  if (!dungeon || inBattle) return;
+  const nx = player.x + dx, ny = player.y + dy;
+  if (!isWalkable(dungeon, nx, ny)) return;
+  player.x = nx; player.y = ny;
+  S.energy = clamp(S.energy - 0.35); S.hunger = clamp(S.hunger - 0.2);
+
+  const chest = dungeon.chests.find(c => !c.opened && c.x === nx && c.y === ny);
+  if (chest) {
+    chest.opened = true; S.chestsOpened++;
+    const charm = S.inv.amuleto ? 1.25 : 1;
+    const coins = Math.round(randInt(18, 40) * charm * (1 + dungeon.floor * 0.12));
+    S.coins += coins;
+    if (Math.random() < 0.45) { const it = Math.random() < 0.5 ? "pocao" : "fruta"; S.inv[it] = (S.inv[it] || 0) + 1; dlog(`🧰 Baú! +🪙${coins} e ${ITEMS[it].icon} ${ITEMS[it].name}.`); }
+    else dlog(`🧰 Baú! +🪙${coins} moedas.`);
+    gainXp(5);
+  }
+  if (nx === dungeon.exit.x && ny === dungeon.exit.y) {
+    const bonus = 15 + dungeon.floor * 5;
+    S.coins += bonus; S.floor++;
+    dlog(`🌀 Portal! +🪙${bonus} de bônus. Próximo andar: ${S.floor}.`);
+    toast(`Andar concluído! +🪙${bonus}. Descendo ao andar ${S.floor}…`);
+    save(); enterDungeon(); render(); return;
+  }
+  const foe = dungeon.enemies.find(e => e.alive && e.x === nx && e.y === ny);
+  if (foe) { startBattle(foe); save(); render(); return; }
+  // sombras vagam de vez em quando
+  if (Math.random() < 0.4) {
+    for (const e of dungeon.enemies) {
+      if (!e.alive || Math.random() < 0.55) continue;
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1]].sort(() => Math.random() - 0.5);
+      for (const [ex, ey] of dirs) {
+        const tx = e.x + ex, ty = e.y + ey;
+        if (isWalkable(dungeon, tx, ty) && !(tx === player.x && ty === player.y) &&
+            !dungeon.enemies.some(o => o.alive && o !== e && o.x === tx && o.y === ty)) {
+          e.x = tx; e.y = ty; break;
+        }
+      }
+    }
+  }
+  save(); render();
+}
+
+/* ---------- batalha ---------- */
+function blog(msg) {
+  const el = $("#battle-log");
+  el.innerHTML += `<p>${msg}</p>`; el.scrollTop = el.scrollHeight;
+}
+function startBattle(foe) {
+  inBattle = true;
+  const scale = 1 + (dungeon.floor - 1) * 0.22;
+  const base = foe.kind;
+  battle = {
+    foe, shakeMine: 0, shakeFoe: 0, busy: false,
+    name: base.name, kind: base.kind, colors: base.colors,
+    hp: Math.round(base.hp * scale), maxHp: Math.round(base.hp * scale),
+    atk: Math.round(base.atk * scale), def: base.def, spd: base.spd,
+    xp: Math.round(base.xp * scale),
+    coins: Math.round(randInt(base.coins[0], base.coins[1]) * scale * (S.inv.amuleto ? 1.25 : 1)),
+  };
+  $("#battle-title").textContent = `Um ${battle.name} selvagem bloqueia o caminho!`;
+  $("#battle-log").innerHTML = "";
+  $("#battle-modal").classList.remove("hidden");
+  blog(`⚔️ ${S.name} (Nv.${S.level}) contra ${battle.name} do andar ${dungeon.floor}.`);
+  renderBattle();
+}
+function renderBattle() {
+  $("#battle-mine-name").textContent = `${S.name} · Nv.${S.level}`;
+  $("#battle-foe-name").textContent = battle.name;
+  $("#battle-mine-fill").style.width = `${clamp(S.hp / S.maxHp * 100)}%`;
+  $("#battle-foe-fill").style.width = `${clamp(battle.hp / battle.maxHp * 100)}%`;
+  $("#battle-mine-text").textContent = `❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🧪 poções: ${S.inv.pocao || 0}`;
+  $("#battle-foe-text").textContent = `❤️ ${Math.ceil(battle.hp)}/${battle.maxHp}`;
+  document.querySelectorAll("[data-battle]").forEach(b => b.disabled = battle.busy);
+}
+function damage(atk, def, mult = 1) {
+  const crit = Math.random() < 0.12;
+  const raw = atk * mult * rand(0.85, 1.2) * (crit ? 1.7 : 1);
+  return { dmg: Math.max(1, Math.round(raw - def * 0.55)), crit };
+}
+function endBattle(result) {
+  inBattle = false;
+  $("#battle-modal").classList.add("hidden");
+  if (result === "win") {
+    battle.foe.alive = false; S.wins++;
+    S.coins += battle.coins; S.bond = clamp(S.bond + 3); S.happy = clamp(S.happy + 6);
+    gainXp(battle.xp);
+    dlog(`🏆 Vitória sobre ${battle.name}! +🪙${battle.coins}, +${battle.xp} XP.`);
+    if (Math.random() < 0.3) { S.inv.fruta = (S.inv.fruta || 0) + 1; dlog("🍎 A sombra derrubou uma Fruta da Penumbra."); }
+  } else if (result === "flee") {
+    dlog(`🏃 Vocês recuaram do ${battle.name}.`);
+    player.x = dungeon.start.x; player.y = dungeon.start.y;
+  } else if (result === "lose") {
+    S.hp = Math.max(1, Math.ceil(S.maxHp * 0.25)); S.happy = clamp(S.happy - 15);
+    const lost = Math.min(S.coins, 20); S.coins -= lost;
+    leaveDungeon(`${S.name} desmaiou e acordou no lar. Perdeu 🪙${lost}. Descanse e tente de novo.`);
+  }
+  battle = null; save(); render();
+}
+function foeTurn() {
+  if (battle.hp <= 0) return endBattle("win");
+  const { dmg, crit } = damage(battle.atk, S.def);
+  S.hp -= dmg; battle.shakeMine = 1;
+  blog(`${battle.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
+  renderBattle();
+  if (S.hp <= 0) { S.hp = 0; setTimeout(() => endBattle("lose"), 700); return; }
+  battle.busy = false; renderBattle();
+}
+function battleAction(action) {
+  if (!battle || battle.busy) return;
+  battle.busy = true; renderBattle();
+  const after = () => setTimeout(foeTurn, 650);
+  if (action === "attack" || action === "skill") {
+    if (action === "skill" && S.energy < 12) {
+      blog("⚡ Sem energia para a habilidade!"); battle.busy = false; renderBattle(); return;
+    }
+    if (action === "skill") S.energy = clamp(S.energy - 12);
+    const { dmg, crit } = damage(S.atk, battle.def, action === "skill" ? 1.65 : 1);
+    battle.hp -= dmg; battle.shakeFoe = 1;
+    blog(action === "skill"
+      ? `✨ ${line().skill}! ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`
+      : `⚔️ ${S.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
+    renderBattle(); after();
+  } else if (action === "potion") {
+    if (!useItem("pocao")) { blog("🧪 Sem poções na mochila!"); battle.busy = false; renderBattle(); return; }
+    S.hp = Math.min(S.maxHp, S.hp + 40);
+    blog(`🧪 Poção de Lume: +40 de vida.`); renderBattle(); after();
+  } else if (action === "flee") {
+    const chance = clamp(0.45 + (S.spd - battle.spd) * 0.04, 0.15, 0.9);
+    if (Math.random() < chance) { blog("🏃 Fugiram!"); setTimeout(() => endBattle("flee"), 500); }
+    else { blog("🏃 Não conseguiu fugir!"); after(); }
+  }
+  save();
+}
+
+/* ---------- telas / abas ---------- */
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+  for (const n of ["home", "dungeon", "shop", "story"])
+    $(`#tab-${n}`).classList.toggle("hidden", n !== name);
+}
+function showGame() {
+  $("#starter-screen").classList.add("hidden");
+  $("#game-screen").classList.remove("hidden");
+  say(`Oi! Sou ${S.name}. A gente vai explorar hoje?`);
+  render();
+}
+function showStarter() {
+  $("#game-screen").classList.add("hidden");
+  $("#starter-screen").classList.remove("hidden");
+  let chosen = null;
+  $("#starter-list").innerHTML = "";
+  for (const l of LINES) {
+    const btn = document.createElement("button");
+    btn.className = "starter"; btn.type = "button";
+    btn.innerHTML = `<canvas width="300" height="220"></canvas>
+      <h3>${l.stages[0].name}</h3><span class="chip">${l.stages[0].title}</span>
+      <p>${l.stages[0].desc}</p>
+      <p>❤️${l.base.hp} ⚔️${l.base.atk} 🛡️${l.base.def} 💨${l.base.spd}<br>
+      Evolui: ${l.stages.map(s => s.name).join(" → ")}</p>`;
+    btn.addEventListener("click", () => {
+      chosen = l.id;
+      document.querySelectorAll(".starter").forEach(x => x.classList.toggle("selected", x === btn));
+      $("#start-btn").disabled = false;
+    });
+    $("#starter-list").appendChild(btn);
+    const c = btn.querySelector("canvas").getContext("2d");
+    drawHomeScene(c, 300, 220, 1.2);
+    drawMonster(c, 150, 196, 128, { kind: l.kind, colors: l.colors, stage: 0, t: 0.6, mood: "happy" });
+  }
+  $("#start-btn").onclick = () => {
+    if (!chosen) return;
+    S = newGame(chosen, $("#monster-name").value.trim());
+    save(); showGame();
+    toast(`🎉 ${S.name} agora é seu companheiro! Alimente, brinque, treine — depois explore a masmorra.`);
+  };
+}
+
+/* ---------- laço de animação ---------- */
+function frame(now) {
+  const t = now / 1000;
+  if (S && !$("#game-screen").classList.contains("hidden")) {
+    // decaimento suave das necessidades (tempo real)
+    const mins = (Date.now() - lastDecay) / 60000;
+    if (mins >= 1) {
+      lastDecay = Date.now();
+      S.hunger = clamp(S.hunger - mins * 0.6);
+      S.happy = clamp(S.happy - mins * 0.4);
+      S.energy = clamp(S.energy + mins * 0.5);
+      save(); render();
+    }
+    const m = performance.now() < moodUntil ? mood
+      : S.hunger < 20 || S.happy < 20 ? "sad" : S.energy < 15 ? "sleep" : "ok";
+    const hc = $("#home-canvas"), hctx = hc.getContext("2d");
+    drawHomeScene(hctx, hc.width, hc.height, t);
+    drawMonster(hctx, hc.width / 2, hc.height - 52, 205, { ...monsterArt(), t, mood: m });
+    particles = particles.filter(p => p.life > 0);
+    for (const p of particles) {
+      p.x += p.vx * 0.016; p.y += p.vy * 0.016; p.vy -= 0.0012; p.life -= 0.012;
+      hctx.globalAlpha = clamp(p.life, 0, 1);
+      hctx.font = "22px system-ui";
+      hctx.fillText(p.kind === "heart" ? "💗" : "⭐", p.x * hc.width, p.y * hc.height);
+    }
+    hctx.globalAlpha = 1;
+
+    if (dungeon && player) {
+      // interpolação suave do movimento
+      for (const e of [player, ...dungeon.enemies]) {
+        e.px += (e.x - e.px) * 0.22; e.py += (e.y - e.py) * 0.22;
+      }
+      const dc = $("#dungeon-canvas");
+      drawDungeon(dc.getContext("2d"), dungeon, player, monsterArt(),
+        dungeon.enemies.map(e => ({ kind: e.kind.kind, colors: e.kind.colors })), t);
+    }
+    if (inBattle && battle) {
+      const bc = $("#battle-canvas"), bctx = bc.getContext("2d");
+      drawHomeScene(bctx, bc.width, bc.height, t);
+      battle.shakeMine *= 0.85; battle.shakeFoe *= 0.85;
+      drawMonster(bctx, 150 + Math.sin(t * 40) * 9 * battle.shakeMine, bc.height - 34, 150,
+        { ...monsterArt(), t, mood: "ok" });
+      drawMonster(bctx, bc.width - 150 + Math.sin(t * 40) * 9 * battle.shakeFoe, bc.height - 34, 150,
+        { kind: battle.kind, colors: battle.colors, stage: 0, t: t + 2, mood: "sad" });
+      bctx.fillStyle = "#fff"; bctx.font = "700 26px system-ui"; bctx.textAlign = "center";
+      bctx.fillText("VS", bc.width / 2, bc.height / 2);
+      bctx.textAlign = "left";
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- eventos ---------- */
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+document.querySelectorAll("[data-action]").forEach(b =>
+  b.addEventListener("click", () => { care[b.dataset.action](); save(); render(); }));
+$("#evolve-btn").addEventListener("click", evolve);
+$("#enter-dungeon").addEventListener("click", () => { enterDungeon(); render(); });
+$("#leave-dungeon").addEventListener("click", () => leaveDungeon("Vocês voltaram ao lar."));
+document.querySelectorAll("[data-dir]").forEach(b => b.addEventListener("click", () => {
+  const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[b.dataset.dir];
+  move(d[0], d[1]);
+}));
+document.addEventListener("keydown", e => {
+  if (!dungeon || $("#tab-dungeon").classList.contains("hidden")) return;
+  const map = { ArrowUp: [0,-1], w: [0,-1], ArrowDown: [0,1], s: [0,1],
+                ArrowLeft: [-1,0], a: [-1,0], ArrowRight: [1,0], d: [1,0] };
+  const d = map[e.key] || map[e.key.toLowerCase()];
+  if (d) { e.preventDefault(); move(d[0], d[1]); }
+});
+$("#train-hit").addEventListener("click", hitTrain);
+$("#train-cancel").addEventListener("click", closeTrain);
+document.querySelectorAll("[data-battle]").forEach(b =>
+  b.addEventListener("click", () => battleAction(b.dataset.battle)));
+$("#story-teaser").addEventListener("click", () => {
+  const el = $("#story-line");
+  el.textContent = "“Dizem que a porta só abre para quem tem um monstro que confia de verdade no dono. Vínculo, sabe? Ninguém da vila conseguiu ainda…” — Dona Coruja, lojista.";
+  el.classList.remove("hidden");
+});
+$("#reset-btn").addEventListener("click", () => {
+  if (!confirm("Recomeçar do zero? Seu monstro, moedas e progresso serão apagados deste aparelho.")) return;
+  localStorage.removeItem(SAVE_KEY); S = null; dungeon = null; player = null;
+  $("#coins").textContent = "0"; showStarter();
+});
+
+/* ---------- início ---------- */
+S = load();
+if (S) showGame(); else showStarter();
+requestAnimationFrame(frame);
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
