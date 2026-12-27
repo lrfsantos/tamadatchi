@@ -19,8 +19,8 @@ detalhes exagerados, clima sombrio e melancólico com cores vivas pontuais.
 
 ## Loop central
 
-Cuidar na base > arriscar na masmorra > recrutar e colecionar > evoluir ou
-renascer mais forte.
+Cuidar na base (a casinha do Tamer e do monstro) > arriscar na masmorra >
+recrutar e colecionar > evoluir ou renascer mais forte.
 
 ## Fase 1 — Cuidado e evolução
 
@@ -96,14 +96,32 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
 
 ## Fase 4 — Mundo
 
+- **O Tamer como personagem visível.** O cuidador/dono do monstro não é só uma
+  mão invisível apertando botões: ele aparece no jogo — no lar, ao lado do
+  parceiro e explorando a masmorra com ele — com visual próprio na direção de
+  arte registrada acima. É o avatar do jogador no mundo, e a relação dele com o
+  monstro (cuidar, treinar, chamar, elogiar) se vê em cena, não só em menus.
+- **Casinha/base do Tamer.** O lar vira um lugar de verdade, não só um fundo:
+  a casinha do Tamer e do monstro, que pode crescer e ser decorada (móveis,
+  itens de conforto, troféus das expedições), com efeito no cuidado — um lar
+  melhor deixa o monstro mais feliz/descansado. É a "base" do loop central e o
+  ponto de partida das expedições.
+- **Centro de treinamento.** Um lugar dedicado a treinar, além do minigame de
+  treino no lar: aparelhos e estações de treino que o Tamer compra e melhora,
+  e **equipamentos melhores compráveis que fazem o treino render mais rápido**
+  (mais atributo por sessão, sessões mais curtas ou treino mais seguro, com
+  custo de moedas e manutenção). Progressão de equipamento do centro é um
+  sumidouro de economia de longo prazo — sem pay-to-win: equipamento bom se
+  conquista jogando; dinheiro real, se um dia entrar, fica no cosmético.
 - Cidade: chefes e resgates trazem moradores (restaurante, academia, banco,
   arena, ferreiro, cartógrafo, clínica, loja).
 - Recrutas desbloqueiam áreas; habilidades de campo abrem rotas.
 - Capítulos de história com NPCs, masmorras desenhadas à mão e escolhas.
-- Sumidouros de economia: comida, equipamento, contratos de expedição,
-  manutenção da cidade.
+- Sumidouros de economia: comida, equipamento (do monstro, do Tamer e do
+  centro de treinamento), contratos de expedição, manutenção da cidade e da
+  casinha.
 - Atrito entre moradores.
-- Equipamentos e acessórios que mudam o visual.
+- Equipamentos e acessórios que mudam o visual — do monstro **e do Tamer**.
 
 ## Fase 5 — Gerações e coleção
 
@@ -122,7 +140,10 @@ nada de risco sem recompensa à altura, nem tesouro bom de graça.
 - Automação de cuidado para adultos.
 - Online: contas, save na nuvem, anti-trapaça, visitar lares, cooperativo,
   PvP, ranking, eventos, missões diárias.
-- Loja só cosmética (sem pay-to-win).
+- Loja só cosmética (sem pay-to-win): **cosméticos do Tamer e do monstro** —
+  roupas, acessórios e visuais alternativos para os dois, além de decoração da
+  casinha. Como o Tamer é personagem visível, ele é uma segunda vitrine de
+  cosméticos, não só o bichinho.
 - Domínio próprio, empacotamento para lojas de aplicativo.
 
 ## Contínuo

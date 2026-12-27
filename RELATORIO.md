@@ -275,3 +275,41 @@ Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
 nenhum código do jogo foi tocado, então nenhum comportamento mudou. Testes do
 jogo não foram reexecutados por não haver mudança de código (os últimos
 resultados verdes estão na seção da revisão acima).
+
+---
+
+# PEDIDO DO DONO REGISTRADO NO ROADMAP (27/12/2026, o Tamer)
+
+O dono pediu, depois de ver as artes de conceito: também a **visão do
+cuidador**, o dono do monstrinho, o **Tamer**, como personagem visível — porque
+aí dá para vender cosméticos dele também, não só do bichinho. Quer ainda uma
+**casinha**, um **centro de treinamento** e poder comprar **equipamentos
+melhores para treinar mais rápido**.
+
+O que foi feito nesta rodada: **só documentação, nada implementado.**
+
+- `ROADMAP.md`, Fase 4 — Mundo, novos itens no topo da fase:
+  - **O Tamer como personagem visível**: avatar do jogador em cena (lar, ao
+    lado do parceiro, na masmorra), visual próprio na direção de arte
+    registrada; a relação com o monstro se vê em cena, não só em menus.
+  - **Casinha/base do Tamer**: lar como lugar de verdade, que cresce e é
+    decorado, com efeito no cuidado; é a "base" do loop central (o loop foi
+    anotado para dizer isso).
+  - **Centro de treinamento**: lugar dedicado, aparelhos/estações compráveis e
+    melhoráveis, equipamentos melhores que fazem o treino render mais rápido
+    (mais atributo por sessão, sessões mais curtas ou mais seguras), como
+    sumidouro de economia de longo prazo, sem pay-to-win.
+  - Itens existentes ajustados sem remoção: sumidouros de economia agora citam
+    equipamento do monstro, do Tamer e do centro, e manutenção da casinha;
+    equipamentos/acessórios que mudam o visual valem para o monstro e o Tamer.
+- `ROADMAP.md`, seção "Depois": a loja só cosmética agora explicita
+  **cosméticos do Tamer e do monstro** (roupas, acessórios, visuais
+  alternativos dos dois) e decoração da casinha — o Tamer visível é uma segunda
+  vitrine de cosméticos.
+
+Auditoria desta rodada: alteração só em `ROADMAP.md` e neste `RELATORIO.md`;
+nenhum código do jogo foi tocado, então nenhum comportamento mudou e os testes
+do jogo não foram reexecutados (últimos resultados verdes na seção da revisão
+acima). Decisão tomada sozinho: encaixar Tamer/casinha/centro na Fase 4 (mundo/
+base/economia) e os cosméticos vendáveis na loja cosmética da seção "Depois",
+mantendo a regra sem pay-to-win para equipamento de treino.
