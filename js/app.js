@@ -1,19 +1,79 @@
 // Umbra Pals — lógica principal (pet virtual + masmorra + batalha + lojinha).
-import { LINES, ENEMIES, ITEMS, PREMIUM, EVOLVE_LEVELS, SAVE_KEY } from "./data.js";
-import { drawMonster, drawHomeScene, drawPoop } from "./art.js";
-import { generateDungeon, isWalkable, drawDungeon } from "./dungeon.js";
+import { LINES, ENEMIES, ITEMS, PREMIUM, EVOLVE_LEVELS, SAVE_KEY } from "./data.js?v=38";
+import { drawMonster, drawHomeScene, drawPoop, drawSprite, drawArena, bgScale, OW_BY_KIND, OW_BY_ENEMY, BT_BY_ENEMY, FLOAT_KINDS, FLOAT_ENEMIES, iconUri, CHAR_BY_KIND, CHAR_BY_ENEMY, DRIVE_CHARS, poseKey, angleKey } from "./art.js?v=38";
+import { generateDungeon, isWalkable, drawDungeon } from "./dungeon.js?v=38";
+import {
+  createTrainSession, resolveTrain, applyTrainResult,
+  chestCoins, claimPortal, serializeDungeonRun, restoreDungeonRun, canEnterFreshFloor,
+  isSleeping, startSleep, wakeUp, sleepRemainingMs, applyElapsed,
+  returnToFloorStart, serializeBattle, restoreBattle, applyItemUse,
+  setBattlePhase, applyPlayerAttack, applyEnemyTurn,
+  normalizeEncounter, regionTypeAt, stepEncounter, pickEncounterEnemy,
+  claimEncounterResolution, verifyPersistedEncounter, verifyPersistedResolution,
+} from "./rules.js?v=38";
 
 const $ = s => document.querySelector(s);
 const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const randInt = (a, b) => Math.floor(rand(a, b + 1));
+// ícones próprios da artista (emoji muda por aparelho); fallback: texto vazio
+const ico = (key, cls = "ico-img") => { const u = iconUri(key); return u ? `<img class="${cls}" src="${u}" alt="" aria-hidden="true">` : ""; };
+const ITEM_ICON = { fruta: "icon_item_fruta", bolo: "icon_item_bolo", pocao: "icon_item_pocao", elixir: "icon_item_elixir", novelo: "icon_item_novelo", amuleto: "icon_item_amuleto" };
+const itemIco = id => ico(ITEM_ICON[id]) || ITEMS[id].icon;
 
 let S = null;            // estado salvo
 let mood = "ok", moodUntil = 0;
+let facing = "frente"; // vista 2.5D: frente/costas/frente34(-esq), nunca perfil completo
+let lastBattleAction = null; // ataque x especial, so para a pose
+let battleFx = { mine: null, foe: null }; // {type, until} só apresentação
+function setBattleFx(side, type, secs = 0.7) {
+  battleFx[side] = { type, started: performance.now(), until: performance.now() + secs * 1000 };
+}
+function activeBattleFx(side) {
+  const fx = battleFx[side];
+  return fx && performance.now() < fx.until ? fx : null;
+}
 let pose = null, poseUntil = 0;
 let particles = [];
 let dungeon = null, player = null, enemyArts = [], inBattle = false, battle = null;
-let lastDecay = Date.now();
+let lastTick = 0;
+
+/* Logs espelhados entre abas: as últimas linhas vivem no save (S.logs),
+   então quem adota o estado de outra aba renderiza o mesmo log. Adotar
+   continua sendo leitura — renderizar não grava nem gera revisão. */
+const LOG_LIMIT = 30;
+function normalizeLogs(state = S) {
+  if (!state) return { dungeon: [], battle: [] };
+  if (!state.logs || typeof state.logs !== "object") state.logs = {};
+  for (const kind of ["dungeon", "battle"]) {
+    const lines = Array.isArray(state.logs[kind]) ? state.logs[kind] : [];
+    state.logs[kind] = lines.filter(x => typeof x === "string").slice(-LOG_LIMIT);
+  }
+  return state.logs;
+}
+const escapeLog = msg => String(msg).replace(/[&<>"']/g,
+  c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function renderLogNow(kind) {
+  const el = $(kind === "battle" ? "#battle-log" : "#dungeon-log");
+  if (!el) return;
+  el.innerHTML = normalizeLogs()[kind].map(m => `<p>${escapeLog(m)}</p>`).join("");
+  el.scrollTop = el.scrollHeight;
+}
+function renderLogs() { renderLog("dungeon"); renderLog("battle"); }
+function appendLog(kind, msg) {
+  if (!S) return;
+  const logs = normalizeLogs();
+  logs[kind].push(String(msg));
+  logs[kind] = logs[kind].slice(-LOG_LIMIT);
+  renderLog(kind);
+}
+function clearLog(kind) {
+  if (!S) return;
+  normalizeLogs()[kind] = [];
+  renderLog(kind);
+}
+function dlog(msg) { appendLog("dungeon", msg); }
+function blog(msg) { appendLog("battle", msg); }
 
 function line() { return LINES.find(l => l.id === S.lineId); }
 function species() { return line().stages[S.stage]; }
@@ -29,35 +89,483 @@ function newGame(lineId, name) {
     hunger: 80, happy: 70, energy: 90, bond: 10, clean: 85, poops: 0,
     inv: { fruta: 3, pocao: 2 },
     floor: 1, wins: 0, chestsOpened: 0,
+    sleep: null, lastSeenAt: Date.now(), dungeonRun: null, battleRun: null,
+    logs: { dungeon: [], battle: [] }, pet: { day: "", count: 0 },
+    encounter: { pressure: 0, protection: 0, pending: null, lastResolvedId: null },
   };
 }
-function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch {} }
-function load() {
+/* ---------- E2: transações com Web Locks ----------
+   Toda operação que altera o save é uma INTENÇÃO executada dentro do
+   lock nomeado pela chave do save: reler o armazenamento, adotar estado
+   vencedor se divergiu, revalidar pré-condições sobre o estado vigente,
+   mutar, gravar e confirmar por readback — nessa ordem. Mutar antes do
+   lock e só travar o setItem gravaria estado obsoleto de forma
+   serializada; por isso nenhum chamador muta fora de transact().
+   Sem Web Locks: modo degradado somente leitura, visível, sem lock
+   artesanal e sem reivindicar garantia de concorrência. */
+const INSTANCE_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const LOCK_NAME = `${SAVE_KEY}:write`;
+const locksAvailable = typeof navigator !== "undefined" &&
+  !!(navigator.locks && typeof navigator.locks.request === "function");
+let lastRev = 0, adopting = false;
+let knownGeneration = 0;      // geração/época do save conhecido por esta aba
+let lastKnownRaw = null;      // último conteúdo confirmado/adotado por esta aba
+let inTx = false, txDirty = false, txForceWrite = false, txUiQueue = [];
+let txClearDungeonRun = false;
+let txBusy = false; const txQueue = [];
+/* Persistência bloqueada (gravação falhou): snapshot restaurado e a
+   intenção capturada fica aqui para retry seguro — mesmo id/inimigo/
+   resultado/sorteios, sem consumir movimento e sem re-sortear. */
+let persistBlocked = null; // { kind, id, ...intenção capturada }
+const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
+function uiEffect(fn) { if (inTx) txUiQueue.push(fn); else fn(); }
+function showLocksWarning() {
+  const el = $("#locks-warning");
+  if (el) el.classList.toggle("hidden", locksAvailable);
+}
+function readStored() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw);
-    if (!s || !LINES.some(l => l.id === s.lineId)) return null;
-    // saves antigos ganham os campos novos sem perder nada
-    if (typeof s.clean !== "number") s.clean = 85;
-    if (typeof s.poops !== "number") s.poops = 0;
-    return s;
-  } catch { return null; }
+    if (!raw) return { raw: null, parsed: null };
+    return { raw, parsed: JSON.parse(raw) };
+  } catch { return { raw: undefined, parsed: null, corrupt: true }; }
+}
+const isTombstone = s => !!(s && s._deleted === true);
+const isValidState = s => !!(s && !isTombstone(s) && LINES.some(l => l.id === s.lineId));
+const generationOf = s => Number.isFinite(s?._generation) ? s._generation : 0;
+/* Ordem total para desempate/convergência fora do lock e no empate de
+   revisão: geração, revisão, horário e instância. */
+function stateTuple(s) {
+  return [generationOf(s), s?._rev || 0, s?._savedAt || 0, String(s?._instance || "")];
+}
+function tupleGreater(a, b) {
+  const ta = stateTuple(a), tb = stateTuple(b);
+  for (let i = 0; i < ta.length; i++) {
+    if (ta[i] > tb[i]) return true;
+    if (ta[i] < tb[i]) return false;
+  }
+  return false;
+}
+function normalizeState(s) {
+  if (typeof s.clean !== "number") s.clean = 85;
+  if (typeof s.poops !== "number") s.poops = 0;
+  if (!("sleep" in s)) s.sleep = null;
+  if (!("dungeonRun" in s)) s.dungeonRun = null;
+  if (!("battleRun" in s)) s.battleRun = null;
+  if (!s.pet || typeof s.pet !== "object") s.pet = { day: "", count: 0 };
+  s.encounter = normalizeEncounter(s.encounter);
+  normalizeLogs(s);
+  return s;
+}
+/* Adoção dividida em duas metades (Web Lock não é reentrante):
+   setStateFromStored troca o estado (pode rodar dentro do lock);
+   rebuildAdopted reconstrói UI/batalha (só depois do commit/lock). */
+function setStateFromStored(stored, raw) {
+  persistBlocked = null;
+  S = normalizeState(stored);
+  lastRev = stored._rev || 0;
+  knownGeneration = generationOf(stored);
+  lastKnownRaw = raw ?? JSON.stringify(stored);
+  const restored = restoreDungeonRun(S.dungeonRun);
+  dungeon = restored ? restored.dungeon : null;
+  player = restored ? restored.player : null;
+  enemyArts = [];
+  inBattle = false; battle = null;
+}
+function setDeletedState(tombstone, raw) {
+  persistBlocked = null;
+  S = null; dungeon = null; player = null; enemyArts = [];
+  inBattle = false; battle = null;
+  lastRev = tombstone?._rev || 0;
+  knownGeneration = generationOf(tombstone);
+  lastKnownRaw = raw ?? (tombstone ? JSON.stringify(tombstone) : null);
+}
+function rebuildAdopted() {
+  hideEncounterTransition(); hideEvolution();
+  if (!S) { $("#battle-modal").classList.add("hidden"); showStarter(); return; }
+  showGame(false);
+  renderLogs();
+  const savedBattle = dungeon ? restoreBattle(S.battleRun, dungeon) : null;
+  if (savedBattle) { switchTab("dungeon"); startBattle(savedBattle.foe, savedBattle); return; }
+  const recovery = recoverPendingEncounter();
+  if (recovery === "none" || recovery === "blocked" || recovery === "resolved") {
+    $("#battle-modal").classList.add("hidden");
+    render();
+  }
+  // "active"/"starting"/"deferred": não abrir outra batalha nem esconder modal.
+}
+function adoptStored(stored, raw) {
+  adopting = true;
+  try { setStateFromStored(stored, raw); rebuildAdopted(); }
+  finally { adopting = false; }
+}
+function syncFromStorage() {
+  if (adopting || inTx || txBusy) return; // a transação relê e adota dentro do lock
+  const { raw, parsed } = readStored();
+  if (raw === lastKnownRaw) return;
+  if (isTombstone(parsed)) {
+    if (generationOf(parsed) >= knownGeneration) {
+      setDeletedState(parsed, raw); rebuildAdopted();
+      toast("O progresso foi apagado em outra aba.");
+    }
+    return;
+  }
+  if (!isValidState(parsed)) {
+    if (raw == null && (S || lastKnownRaw)) { // removido por versão antiga
+      setDeletedState({ _deleted: true, _generation: knownGeneration + 1, _rev: lastRev + 1 }, null);
+      rebuildAdopted();
+    }
+    return;
+  }
+  const known = lastKnownRaw ? JSON.parse(lastKnownRaw) : null;
+  if (!known || tupleGreater(parsed, known)) adoptStored(parsed, raw);
+  // empate divergente em que o local vence: a próxima transação repara
+  // o armazenamento regravando o estado vencedor.
+}
+function snapshotState() {
+  return clone({ S, dungeon, player, battle, inBattle, persistBlocked,
+    lastRev, knownGeneration, lastKnownRaw });
+}
+function restoreSnapshot(snap) {
+  S = snap.S; dungeon = snap.dungeon; player = snap.player;
+  battle = snap.battle; inBattle = snap.inBattle;
+  persistBlocked = snap.persistBlocked;
+  lastRev = snap.lastRev; knownGeneration = snap.knownGeneration;
+  lastKnownRaw = snap.lastKnownRaw;
+}
+function materialOf(state) {
+  if (!state) return null;
+  const c = { ...state };
+  delete c._rev; delete c._instance; delete c._savedAt; delete c.lastSeenAt;
+  return JSON.stringify(c);
+}
+function writeConfirmed(obj) {
+  const raw = JSON.stringify(obj);
+  try { localStorage.setItem(SAVE_KEY, raw); }
+  catch { return { ok: false, reason: "storage-error" }; }
+  let readRaw = null, readBack = null;
+  try {
+    readRaw = localStorage.getItem(SAVE_KEY);
+    readBack = readRaw ? JSON.parse(readRaw) : null;
+  } catch { return { ok: false, reason: "readback-error" }; }
+  if (!readBack || readRaw !== raw || readBack._rev !== obj._rev ||
+      readBack._instance !== INSTANCE_ID)
+    return { ok: false, reason: "superseded", stored: readBack, raw: readRaw };
+  return { ok: true, stored: readBack, raw };
+}
+/* Dentro da transação, save() só marca a intenção como suja: a escrita
+   única acontece no commit, depois da mutação completa. Fora dela,
+   save() é checkpoint transacional (não carrega mutação própria). */
+function save(origin) {
+  if (inTx) { txDirty = true; return { ok: true, reason: "in-transaction", stored: S }; }
+  if (origin === "remote" || adopting) {
+    if (S && dungeon && player) S.dungeonRun = serializeDungeonRun(dungeon, player);
+    if (S && inBattle && battle && dungeon) S.battleRun = serializeBattle(battle, dungeon);
+    return { ok: true, reason: "remote", rev: lastRev, instance: INSTANCE_ID };
+  }
+  return transact("checkpoint", () => { txForceWrite = true; }, { quiet: true });
+}
+function executeTx(job) {
+  const { name, intent, opts } = job;
+  const storedInfo = readStored();
+  const stored = storedInfo.parsed;
+  let adopted = false, repair = false, abort = null;
+  if (storedInfo.corrupt) {
+    if (opts.kind !== "create") abort = "storage-corrupt";
+  } else if (isTombstone(stored)) {
+    if (opts.kind === "create") {
+      knownGeneration = generationOf(stored); lastRev = stored._rev || 0;
+      lastKnownRaw = storedInfo.raw;
+    } else if (opts.kind === "reset" && generationOf(stored) === knownGeneration) {
+      setDeletedState(stored, storedInfo.raw); adopted = true; abort = "already-deleted";
+    } else {
+      setDeletedState(stored, storedInfo.raw); adopted = true; abort = "deleted";
+    }
+  } else if (isValidState(stored)) {
+    if (opts.kind === "create") {
+      setStateFromStored(stored, storedInfo.raw); adopted = true; abort = "already-exists";
+    } else if (generationOf(stored) !== job.capturedGeneration) {
+      // Save de outra geração (reset + novo personagem em outra aba):
+      // adota e NÃO aplica a intenção antiga sobre o monstro novo.
+      setStateFromStored(stored, storedInfo.raw); adopted = true; abort = "generation-changed";
+    } else if (storedInfo.raw !== lastKnownRaw) {
+      const known = lastKnownRaw ? JSON.parse(lastKnownRaw) : null;
+      if (!known || tupleGreater(stored, known)) {
+        setStateFromStored(stored, storedInfo.raw); adopted = true;
+      } else repair = true; // armazenamento atrasado: local vence e repara
+    }
+  } else if (storedInfo.raw == null) {
+    if (opts.kind === "create") { /* primeiro personagem */ }
+    else if (S || lastKnownRaw) {
+      setDeletedState({ _deleted: true, _generation: knownGeneration + 1, _rev: lastRev + 1 }, null);
+      adopted = true; abort = "deleted";
+    } else abort = "no-state";
+  } else if (opts.kind !== "create") abort = "storage-corrupt";
+
+  const snap = snapshotState();
+  let value, result;
+  txUiQueue = [];
+  if (abort) {
+    result = { ok: false, reason: abort, adopted, changed: false };
+  } else {
+    inTx = true; txDirty = false; txForceWrite = false; txClearDungeonRun = false;
+    try { value = intent(); }
+    catch (err) {
+      inTx = false; txUiQueue = []; restoreSnapshot(snap);
+      result = { ok: false, reason: "intent-error", error: String(err), adopted, changed: false };
+    }
+    if (!result) {
+      inTx = false;
+      if (value && value.rollback) {
+        txUiQueue = []; restoreSnapshot(snap);
+        result = { ok: true, reason: value.reason || "no-change", adopted,
+          changed: false, value };
+      } else if (opts.kind === "reset") {
+        const tombstone = value?.tombstone;
+        const written = tombstone ? writeConfirmed(tombstone) : { ok: false, reason: "no-tombstone" };
+        if (!written.ok) {
+          txUiQueue = []; restoreSnapshot(snap);
+          result = { ok: false, reason: written.reason, adopted, changed: false, value };
+        } else {
+          setDeletedState(tombstone, written.raw);
+          result = { ok: true, reason: "deleted", adopted, changed: true,
+            stored: tombstone, value };
+        }
+      } else if (!S) {
+        result = { ok: true, reason: "no-state", adopted, changed: false, value };
+      } else {
+        if (txClearDungeonRun) S.dungeonRun = null;
+        else if (dungeon && player) S.dungeonRun = serializeDungeonRun(dungeon, player);
+        // Fora de batalha ativa, preserva o battleRun salvo (retomada);
+        // quem encerra a batalha zera explicitamente na intenção.
+        if (inBattle && battle && dungeon) S.battleRun = serializeBattle(battle, dungeon);
+        const known = lastKnownRaw ? JSON.parse(lastKnownRaw) : null;
+        const material = txForceWrite || repair ||
+          materialOf(S) !== materialOf(isValidState(known) ? known : null);
+        if (!material) {
+          result = { ok: true, reason: "no-change", adopted, changed: false, stored: S, value };
+        } else {
+          S._generation = knownGeneration;
+          S._rev = Math.max(lastRev, stored?._rev || 0, S._rev || 0) + 1;
+          S._instance = INSTANCE_ID; S._savedAt = Date.now(); S.lastSeenAt = Date.now();
+          const written = writeConfirmed(S);
+          if (!written.ok) {
+            txUiQueue = []; restoreSnapshot(snap);
+            result = { ok: false, reason: written.reason, adopted, changed: false, value };
+          } else {
+            lastRev = S._rev; lastKnownRaw = written.raw;
+            result = { ok: true, reason: "saved", adopted, changed: true,
+              rev: lastRev, stored: written.stored, value };
+          }
+        }
+      }
+    }
+  }
+  // UI só depois da confirmação (ou da adoção/abort): efeitos enfileirados
+  // durante a intenção são descartados em rollback/falha de gravação.
+  const ui = txUiQueue; txUiQueue = [];
+  try {
+    if (result.ok || adopted) for (const fn of ui) fn();
+    if (adopted && !opts.skipRebuild) rebuildAdopted();
+    if (opts.after) opts.after(result);
+  } catch (err) { result.uiError = String(err); }
+  return result;
+}
+function pumpTx() {
+  if (txBusy || inTx || !txQueue.length) return;
+  const job = txQueue.shift();
+  txBusy = true;
+  let finished = false;
+  const finish = result => {
+    if (finished) return;
+    finished = true; txBusy = false;
+    job.resolve(result);
+    pumpTx();
+    if (!txBusy && !txQueue.length) syncFromStorage();
+  };
+  try {
+    const maybe = navigator.locks.request(LOCK_NAME, () => {
+      const result = executeTx(job);
+      job.syncResult = result; // lock síncrono (testes): conclui na hora
+      return result;
+    });
+    if (job.syncResult !== undefined) finish(job.syncResult);
+    else if (maybe && typeof maybe.then === "function")
+      maybe.then(finish, err => finish({ ok: false, reason: "lock-error", error: String(err) }));
+    else finish(maybe);
+  } catch (err) {
+    finish({ ok: false, reason: "lock-error", error: String(err) });
+  }
+}
+/* Enfileira a intenção na própria aba (ordem local, sem reentrância) e
+   pede o Web Lock compartilhado entre abas. Intenção aninhada (chamada
+   de dentro de outra) executa na mesma transação. */
+function transact(name, intent, opts = {}) {
+  if (inTx) {
+    const value = intent();
+    return Promise.resolve({ ok: true, reason: "nested", value });
+  }
+  if (!locksAvailable) {
+    showLocksWarning();
+    if (!opts.quiet)
+      toast("Este navegador não suporta Web Locks: o jogo está em modo somente leitura e nada será salvo.");
+    return Promise.resolve({ ok: false, reason: "locks-unavailable", changed: false });
+  }
+  return new Promise(resolve => {
+    txQueue.push({ name, intent, opts, resolve, capturedGeneration: knownGeneration });
+    pumpTx();
+  });
+}
+function load() {
+  const { raw, parsed } = readStored();
+  if (isTombstone(parsed)) {
+    knownGeneration = generationOf(parsed); lastRev = parsed._rev || 0;
+    lastKnownRaw = raw;
+    return null;
+  }
+  if (!isValidState(parsed)) return null;
+  const s = normalizeState(parsed);
+  // tempo com o jogo fechado: necessidades congeladas (OFFLINE_RATE),
+  // mas o sono completa; a confirmação desta mutação é a primeira
+  // transação (checkpoint de inicialização), dentro do lock.
+  applyElapsed(s, Date.now(), Math.random, { offline: true });
+  lastRev = s._rev || 0;
+  knownGeneration = generationOf(s);
+  lastKnownRaw = raw;
+  return s;
 }
 
 let toastTimer;
-function toast(msg) {
+function toastNow(msg) {
   const el = $("#toast"); el.textContent = msg; el.classList.remove("hidden");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
 }
-function say(msg) { $("#speech").textContent = msg; }
-function setMood(m, secs = 2.5) { mood = m; moodUntil = performance.now() + secs * 1000; }
-function setPose(p, secs = 2.8) { pose = p; poseUntil = performance.now() + secs * 1000; }
-function burst(kind, n = 14) {
+/* Balão passageiro: só aparece em reação/ação/necessidade, fala e some,
+   deixando apreciar a arte, o fundo e as estrelas. Sem convite em loop. */
+const PHRASES = {
+  greet: ["Oi! Que bom te ver.", "Olá! Dormiu bem?", "Oi! O céu está bonito hoje.", "Que bom que você voltou!", "Oi! Senti sua falta.", "Olá! Vamos cuidar de mim?"],
+  feed: ["Nhac! Obrigado!", "Mmm… que gostoso!", "Nhac, nhac… adoro!", "Barriga feliz!", "Obrigado! Estava com fome.", "Que delícia! Tem mais depois?"],
+  feed_cake: ["BOLO ESTELAR! Melhor dia!", "Bolo! Bolo! Bolo!", "Mmm… sabor de estrela!", "Esse bolo brilha de gostoso!"],
+  feed_full: ["Estou cheio… guarda pra depois?", "Ufa… não cabe mais nada.", "Barriga cheia, obrigado!", "Depois eu como, prometo."],
+  feed_none: ["Não tem comida na mochila…", "A mochila está vazia de comida.", "Tem alguma frutinha aí?"],
+  poop: ["Ops… fiz cocô. Limpa pra mim?", "Desculpa… sujou aqui.", "Eca… pode limpar, por favor?", "Fiz cocô. Foi mal!"],
+  play: ["De novo, de novo!", "Haha! Adoro brincar!", "Mais uma vez, vai!", "Que divertido!", "Pula, pula, pula!", "Você brinca muito bem!"],
+  play_toy: ["O novelo infinito nunca acaba!", "Novelo! Meu favorito!", "Rola, rola, rola…", "Esse novelo é mágico!"],
+  play_tired: ["Tô exausto… preciso descansar.", "Sem fôlego… um cochilo?", "Cansado demais pra brincar agora."],
+  sleep_start: ["Vou dormir 10 minutinhos… zZ", "Boa noite… me acorda se precisar.", "Cochilo agora. zZz", "Olhos pesando… até já."],
+  wake_early: ["Acordei! Já deu pra recuperar um pouco.", "Oi de novo! Cochilo bom.", "Acordei… ainda meio sonolento.", "Pronto, voltei!"],
+  wake_full: ["Acordei! Cochilo completo, energia de volta!", "Energia total! Que sono bom!", "Acordei novinho em folha!", "Dormi tudo! Pronto pra tudo!"],
+  sleep_blocked: ["ZzZ… estou dormindo.", "ZzZ… depois do cochilo.", "ZzZ… me acorda se precisar.", "ZzZ… só mais um pouquinho."],
+  bath: ["Espuma! Bolhas! Adoro banho!", "Bolhas por todo lado!", "Que banho gostoso!", "Plim, plim… limpinho!", "Água quentinha, que delícia!"],
+  bath_clean: ["Já estou limpinho e cheiroso!", "Banho de novo? Já estou limpo!", "Cheiroso que só eu!"],
+  clean_done: ["Obrigado! Agora sim, cheiroso de novo.", "Lar limpinho, coração feliz!", "Obrigado por limpar!", "Agora sim, tudo cheiroso!"],
+  clean_none: ["Está tudo limpinho por aqui!", "Nada pra limpar, está tudo bem!", "O chão está brilhando!"],
+  clean_want_bath: ["O chão está limpo… mas eu queria um banho.", "Limpar não precisa… banho, sim!", "Que tal um banho em vez disso?"],
+  train_tired: ["Sem energia pra treinar. Descanso ou elixir?", "Cansado demais pra treinar agora.", "Primeiro descanso, depois treino."],
+  train_hungry: ["Barriga vazia não treina ninguém…", "Com fome não dá pra treinar.", "Um lanchinho antes do treino?"],
+  train_good: ["Bom treino! Estou mais forte!", "Isso! Senti a força crescer!", "Treino feito! Ufa!", "Cada dia mais forte!"],
+  train_perfect: ["PERFEITO! Que treino!", "Acertei em cheio! Estou voando!", "Treino perfeito! Obrigado!"],
+  train_miss: ["Errei… mas valeu o esforço.", "Quase! Na próxima eu acerto.", "Ops… tenta de novo comigo?"],
+  item_potion: ["Aaaah, melhorou.", "Poção boa… obrigado!", "Já estou me sentindo melhor."],
+  item_elixir: ["Energia total!", "Uau! Energia de sobra!", "Elixir poderoso! Obrigado!"],
+  need_hunger: ["Minha barriga está roncando…", "Estou com fome… tem comida?", "Fome… uma frutinha cairia bem."],
+  need_happy: ["Estou meio tristinho… brinca comigo?", "Preciso de um carinho…", "Que tal brincarmos um pouco?"],
+  need_energy: ["Estou ficando com sono…", "Energia acabando… um descanso?", "Olhos pesando por aqui…"],
+  need_clean: ["Estou me sentindo sujinho…", "Um banho cairia bem…", "Eca, preciso me limpar."],
+  need_poop: ["Tem cocô aqui… limpa pra mim?", "O cheiro está ruim… pode limpar?"],
+  levelup: ["Subi de nível! Estou mais forte!", "Nível novo! Obrigado por cuidar de mim!", "Cresci um pouquinho!"],
+  pet: ["Hehe… carinho bom!", "Mmm… adoro carinho!", "Isso, aí mesmo!", "Ronron… digo, obrigado!", "Carinho é meu favorito!", "Hehe, faz cócegas!", "Te amo também!", "Mais um pouquinho?"],
+  pet_enough: ["Hehe, já ganhei carinho bastante hoje!", "Obrigado! Agora deixa eu apreciar as estrelas.", "Carinho guardado no coração!"],
+};
+let speechTimer = null, lastPhrase = {};
+function sayNow(msg, secs = 4.2) {
+  const el = $("#speech");
+  el.textContent = msg;
+  el.classList.add("show");
+  el.setAttribute("aria-hidden", "false");
+  clearTimeout(speechTimer);
+  speechTimer = setTimeout(() => {
+    el.classList.remove("show");
+    el.setAttribute("aria-hidden", "true");
+  }, secs * 1000);
+}
+function sayPhrase(key, secs) {
+  const list = PHRASES[key] || [];
+  if (!list.length) return;
+  let i = Math.floor(Math.random() * list.length);
+  if (list.length > 1 && i === lastPhrase[key]) i = (i + 1) % list.length;
+  lastPhrase[key] = i;
+  say(list[i], secs);
+}
+/* Necessidade baixa fala uma vez, com pausa longa entre avisos do mesmo
+   tipo — nada de balão constante. Só no lar e acordado. */
+const needNudgeAt = {};
+function nudgeNeeds() {
+  if (!S || isSleeping(S)) return;
+  if ($("#tab-home").classList.contains("hidden")) return;
+  if ($("#speech").classList.contains("show")) return;
+  const now = Date.now();
+  const checks = [
+    ["need_poop", S.poops >= 2], ["need_hunger", S.hunger < 22],
+    ["need_energy", S.energy < 18], ["need_clean", S.clean < 22],
+    ["need_happy", S.happy < 22],
+  ];
+  for (const [key, low] of checks) {
+    if (low && now - (needNudgeAt[key] || 0) > 90000) {
+      needNudgeAt[key] = now;
+      sayPhrase(key);
+      return;
+    }
+  }
+}
+let lastSleepNudge = 0;
+// Dormindo não explora: fica no lar, zZz balança e a mensagem diz o que fazer.
+function blockedBySleep() {
+  applyTab("home");
+  const zzz = $("#sleep-zzz");
+  if (zzz) { zzz.classList.remove("hidden", "nudge"); void zzz.offsetWidth; zzz.classList.add("nudge"); }
+  const mins = Math.max(1, Math.ceil(sleepRemainingMs(S) / 60000));
+  say(`zZz… estou dormindo. Toque em Acordar ou espere ${mins} min.`, 5);
+  toast(`${S.name} está dormindo — acorde ele para explorar a masmorra.`);
+  lastSleepNudge = Date.now();
+}
+function setMoodNow(m, secs = 2.5) { mood = m; moodUntil = performance.now() + secs * 1000; }
+function setPoseNow(p, secs = 2.8) { pose = p; poseUntil = performance.now() + secs * 1000; }
+function burstNow(kind, n = 14, cx = 0.5, cy = 0.48) {
   for (let i = 0; i < n; i++) particles.push({
-    kind, x: rand(0.35, 0.65), y: rand(0.35, 0.6),
+    kind, x: cx + rand(-0.15, 0.15), y: cy + rand(-0.13, 0.12),
     vx: rand(-0.05, 0.05), vy: rand(-0.16, -0.05), life: 1,
   });
+}
+/* Carinho: tocar no bichinho sobe o vínculo um pouquinho, com coração e
+   frase. Anti-farm: bônus no máximo 5x por dia (+1 vínculo e +2
+   felicidade cada), com 4s entre bônus; depois disso só reação. */
+let lastPetBonusAt = 0, lastPetPhraseAt = 0;
+function petMonster(x = 0.5, y = 0.55) {
+  if (!S) return;
+  return transact("pet", () => petMonsterIntent(x, y));
+}
+function petMonsterIntent(x, y) {
+  if (!S) return;
+  if (isSleeping(S)) { sayPhrase("sleep_blocked"); return; }
+  const now = Date.now();
+  const day = new Date(now).toDateString();
+  if (!S.pet || typeof S.pet !== "object") S.pet = { day: "", count: 0 };
+  if (S.pet.day !== day) S.pet = { day, count: 0 };
+  const bonus = S.pet.count < 5 && now - lastPetBonusAt >= 4000;
+  setMood("happy", 2.2); setPose("pet", 1.6);
+  burst("heart", bonus ? 14 : 6, x, y);
+  if (bonus) {
+    lastPetBonusAt = now; lastPetPhraseAt = now;
+    S.pet.count++;
+    S.bond = clamp(S.bond + 1);
+    S.happy = clamp(S.happy + 2);
+    sayPhrase("pet");
+    render();
+  } else if (now - lastPetPhraseAt > 20000) {
+    lastPetPhraseAt = now;
+    sayPhrase(S.pet.count >= 5 ? "pet_enough" : "pet");
+  }
 }
 
 function gainXp(n) {
@@ -67,7 +575,7 @@ function gainXp(n) {
     S.maxHp += 4; S.hp = Math.min(S.maxHp, S.hp + 10);
     S.atk += 1; S.def += 1; if (S.level % 2 === 0) S.spd += 1;
     toast(`⭐ ${S.name} subiu para o nível ${S.level}!`);
-    burst("star", 20);
+    burst("star", 20); sayPhrase("levelup");
   }
 }
 function canEvolve() {
@@ -75,7 +583,7 @@ function canEvolve() {
 }
 
 /* ---------- renderização da interface ---------- */
-function render() {
+function renderNow() {
   if (!S) return;
   $("#coins").textContent = S.coins;
   $("#monster-title").textContent = `${S.name}`;
@@ -90,32 +598,49 @@ function render() {
   } else $("#care-hint").textContent = "";
 
   const needs = [
-    ["🍎 Fome", S.hunger, "hunger"], ["💗 Felicidade", S.happy, "happy"],
-    ["⚡ Energia", S.energy, "energy"], ["🛁 Limpeza", S.clean, "clean"],
-    ["🤝 Vínculo", S.bond, "bond"],
+    ["Fome", S.hunger, "hunger", "icon_hunger"], ["Felicidade", S.happy, "happy", "icon_happy"],
+    ["Energia", S.energy, "energy", "icon_energy"], ["Limpeza", S.clean, "clean", "icon_bubbles"],
+    ["Vínculo", S.bond, "bond", "icon_bond"],
   ];
-  $("#needs-mini").innerHTML = needs.map(([label, v, k]) => `
+  $("#needs-mini").innerHTML = needs.map(([label, v, k, ic]) => `
     <div class="need-mini ${v < 25 ? "low" : ""}" title="${label}: ${Math.floor(v)}">
-      <div class="ico">${label.split(" ")[0]}</div>
+      <div class="ico">${ico(ic)}</div>
       <div class="track"><div class="fill-${k}" style="width:${clamp(v)}%"></div></div>
     </div>`).join("");
   const badge = $("#poop-badge");
   badge.textContent = S.poops;
   badge.classList.toggle("hidden", S.poops <= 0);
-  $("#needs").innerHTML = needs.map(([label, v, k]) => `
-    <div class="need"><div class="need-head"><span>${label}</span><span>${Math.floor(v)}</span></div>
+  $("#needs").innerHTML = needs.map(([label, v, k, ic]) => `
+    <div class="need"><div class="need-head"><span>${ico(ic)} ${label}</span><span>${Math.floor(v)}</span></div>
     <div class="bar"><div class="fill-${k}" style="width:${clamp(v)}%"></div></div></div>`).join("");
   $("#stats").innerHTML = [
-    ["❤️ Vida", `${Math.ceil(S.hp)}/${S.maxHp}`], ["⚔️ Ataque", S.atk],
+    [`${ico("icon_heart")} Vida`, `${Math.ceil(S.hp)}/${S.maxHp}`], ["⚔️ Ataque", S.atk],
     ["🛡️ Defesa", S.def], ["💨 Veloc.", S.spd],
   ].map(([k, v]) => `<div><b>${v}</b><small>${k}</small></div>`).join("");
 
   const inv = Object.entries(S.inv).filter(([, q]) => q > 0);
   $("#inventory").innerHTML = inv.length
-    ? inv.map(([id, q]) => `<li><span>${ITEMS[id].icon} ${ITEMS[id].name}</span><b>×${q}</b></li>`).join("")
+    ? inv.map(([id, q]) => {
+        const permanent = ITEMS[id].use === "toy" || ITEMS[id].use === "charm";
+        return `<li><span>${itemIco(id)} ${ITEMS[id].name} <b>×${q}</b></span>` +
+          (permanent ? `<span class="chip">Permanente</span>`
+                     : `<button class="btn" data-use="${id}">Usar</button>`) + `</li>`;
+      }).join("")
     : `<li><span>Mochila vazia — passe na lojinha.</span></li>`;
+  document.querySelectorAll("[data-use]").forEach(b =>
+    b.addEventListener("click", () => useFromInventory(b.dataset.use)));
+  const sleeping = isSleeping(S);
+  const restBtn = document.querySelector('[data-action="rest"]');
+  if (restBtn) restBtn.innerHTML = sleeping
+    ? `<span>${ico("icon_bell", "ico-img lg")}</span>Acordar (${Math.ceil(sleepRemainingMs(S) / 60000)} min)`
+    : `<span>${ico("icon_rest", "ico-img lg")}</span>Descansar`;
+  document.querySelectorAll('[data-action="play"], [data-action="train"], [data-action="feed"], [data-action="bath"], [data-action="clean"]')
+    .forEach(b => { b.disabled = sleeping; });
+  const zzz = $("#sleep-zzz");
+  if (zzz) zzz.classList.toggle("hidden", !sleeping);
   renderShop();
   updateHud();
+  updateDungeonButton();
 }
 
 function renderShop() {
@@ -123,23 +648,43 @@ function renderShop() {
     const owned = S.inv[id] || 0;
     const permanent = it.use === "toy" || it.use === "charm";
     return `<article class="shop-item">
-      <span class="icon">${it.icon}</span><h3>${it.name}</h3><p>${it.desc}</p>
-      <span class="price">🪙 ${it.price}${owned ? ` · você tem ${owned}` : ""}</span>
+      <span class="icon">${itemIco(id)}</span><h3>${it.name}</h3><p>${it.desc}</p>
+      <span class="price">${ico("icon_coin")} ${it.price}${owned ? ` · você tem ${owned}` : ""}</span>
       <button class="btn" data-buy="${id}" ${S.coins < it.price || (permanent && owned) ? "disabled" : ""}>
         ${permanent && owned ? "Já é seu" : "Comprar"}</button></article>`;
   }).join("");
   $("#premium-list").innerHTML = PREMIUM.map(p => `
-    <article class="shop-item"><span class="icon">${p.icon}</span><h3>${p.name}</h3><p>${p.desc}</p>
+    <article class="shop-item"><span class="icon">${ico(p.iconKey) || p.icon}</span><h3>${p.name}</h3><p>${p.desc}</p>
     <button class="btn" disabled>Em breve</button></article>`).join("");
   document.querySelectorAll("[data-buy]").forEach(b =>
     b.addEventListener("click", () => buy(b.dataset.buy)));
 }
 function buy(id) {
+  return transact("buy", () => {
   const it = ITEMS[id];
   if (S.coins < it.price) return toast("Moedas insuficientes — explore uma masmorra!");
   S.coins -= it.price; S.inv[id] = (S.inv[id] || 0) + 1;
-  toast(`${it.icon} ${it.name} na mochila!`);
-  save(); render();
+  toast(`${it.name} na mochila!`);
+  render();
+  });
+}
+
+function useFromInventory(id) {
+  return transact("use-item", () => {
+  const r = applyItemUse(S, id);
+  if (!r.ok) {
+    toast({ "full-hp": "A vida já está cheia — guarda a poção.",
+            "full-energy": "A energia já está cheia — guarda o elixir.",
+            "full-hunger": "Barriga cheia — guarda a comida." }[r.reason]
+          || "Esse item não dá para usar assim.");
+    return;
+  }
+  const it = ITEMS[id];
+  toast(`${it.name} usado!`);
+  sayPhrase(id === "elixir" ? "item_elixir" : id === "pocao" ? "item_potion" : "feed");
+  setMood("happy", 2.5); burst("heart", 10);
+  render();
+  });
 }
 
 /* ---------- cuidar ---------- */
@@ -150,63 +695,83 @@ function useItem(id) {
 }
 const care = {
   feed() {
-    if (S.hunger > 92) return say("Estou cheio… guarda pra depois?");
+    if (isSleeping(S)) return sayPhrase("sleep_blocked");
+    if (S.hunger > 92) return sayPhrase("feed_full");
     const id = S.inv.bolo && S.hunger < 45 ? "bolo" : (S.inv.fruta ? "fruta" : (S.inv.bolo ? "bolo" : null));
-    if (!id) { say("Não tem comida na mochila…"); return toast("Compre Fruta da Penumbra na lojinha (🪙15)."); }
+    if (!id) { sayPhrase("feed_none"); return toast("Compre Fruta da Penumbra na lojinha (15 moedas)."); }
     useItem(id);
     S.hunger = clamp(S.hunger + (id === "bolo" ? 70 : 45));
     S.happy = clamp(S.happy + (id === "bolo" ? 25 : 8));
     S.bond = clamp(S.bond + 2); S.hp = Math.min(S.maxHp, S.hp + 4);
     setMood("happy", 3.2); setPose("eat", 3.2); burst("heart");
-    say(id === "bolo" ? "BOLO ESTELAR! Melhor dia!" : "Nhac! Obrigado!");
-    if (Math.random() < 0.45 && S.poops < 3) setTimeout(() => {
-      if (!S) return;
-      S.poops++; S.clean = clamp(S.clean - 12);
-      say("Ops… fiz cocô. 💩 Limpa pra mim?");
-      save(); render();
-    }, 3400);
+    sayPhrase(id === "bolo" ? "feed_cake" : "feed");
+    if (Math.random() < 0.45 && S.poops < 3) {
+      const poopLater = () => transact("poop", () => {
+        if (!S || S.poops >= 3) return;
+        if (isSleeping(S)) { // dormindo não faz cocô nem pede limpeza: espera acordar
+          setTimeout(poopLater, Math.min(sleepRemainingMs(S) + 500, 30000));
+          return;
+        }
+        S.poops++; S.clean = clamp(S.clean - 12);
+        sayPhrase("poop");
+        render();
+      }, { quiet: true });
+      setTimeout(poopLater, 3400);
+    }
   },
   play() {
-    if (S.energy < 10) return say("Tô exausto… preciso descansar.");
+    if (isSleeping(S)) return sayPhrase("sleep_blocked");
+    if (S.energy < 10) return sayPhrase("play_tired");
     const toy = !!S.inv.novelo;
     S.energy = clamp(S.energy - 12); S.hunger = clamp(S.hunger - 6);
     S.happy = clamp(S.happy + (toy ? 26 : 16));
     S.bond = clamp(S.bond + (toy ? 6 : 4));
     gainXp(4); setMood("happy", 3.5); setPose("play", 3.5); burst("heart", 18);
-    say(toy ? "O novelo infinito nunca acaba!" : "De novo, de novo!");
+    sayPhrase(toy ? "play_toy" : "play");
   },
   rest() {
-    S.energy = clamp(S.energy + 55); S.hp = Math.min(S.maxHp, S.hp + Math.ceil(S.maxHp * 0.5));
-    S.hunger = clamp(S.hunger - 10);
-    setMood("sleep", 4); say("Só mais cinco minutinhos… zZ");
+    if (S.sleep) {
+      wakeUp(S);
+      setMood("ok", 2); sayPhrase("wake_early");
+      return;
+    }
+    startSleep(S);
+    setMood("sleep", 4);
+    sayPhrase("sleep_start");
   },
   bath() {
-    if (S.clean > 94) return say("Já estou limpinho e cheiroso!");
+    if (isSleeping(S)) return sayPhrase("sleep_blocked");
+    if (S.clean > 94) return sayPhrase("bath_clean");
     S.clean = clamp(S.clean + 55); S.happy = clamp(S.happy + 10);
     S.bond = clamp(S.bond + 3); S.energy = clamp(S.energy - 4);
     setMood("happy", 3.5); setPose("bath", 3.5); burst("bubble", 18);
-    say("Espuma! Bolhas! Adoro banho! 🛁");
+    sayPhrase("bath");
   },
   clean() {
+    if (isSleeping(S)) return sayPhrase("sleep_blocked");
     if (S.poops <= 0) {
-      if (S.clean < 60) return say("O chão está limpo… mas eu queria um banho. 🛁");
-      setPose("clean", 2); return say("Está tudo limpinho por aqui! ✨");
+      if (S.clean < 60) return sayPhrase("clean_want_bath");
+      setPose("clean", 2); return sayPhrase("clean_none");
     }
     S.poops = 0; S.clean = clamp(S.clean + 25);
     S.happy = clamp(S.happy + 8); S.bond = clamp(S.bond + 3);
     setMood("happy", 3); setPose("clean", 3); burst("sparkle", 16);
-    say("Obrigado! Agora sim, cheiroso de novo. ✨");
+    sayPhrase("clean_done");
   },
   train() {
-    if (S.energy < 18) return say("Sem energia pra treinar. Descanso ou elixir?");
-    if (S.hunger < 15) return say("Barriga vazia não treina ninguém…");
+    if (isSleeping(S)) return sayPhrase("sleep_blocked");
+    if (S.energy < 18) return sayPhrase("train_tired");
+    if (S.hunger < 15) return sayPhrase("train_hungry");
     openTrain();
   },
 };
 
 /* treino: minigame de reflexo */
-let trainAnim = null, trainPos = 0, trainDir = 1;
+let trainAnim = null, trainPos = 0, trainDir = 1, trainSession = null, trainCloseTimer = null;
 function openTrain() {
+  trainSession = createTrainSession();
+  clearTimeout(trainCloseTimer);
+  $("#train-hit").disabled = false;
   $("#train-modal").classList.remove("hidden");
   $("#train-result").textContent = "";
   trainPos = 0; trainDir = 1;
@@ -220,225 +785,803 @@ function openTrain() {
   };
   step();
 }
-function closeTrain() { cancelAnimationFrame(trainAnim); $("#train-modal").classList.add("hidden"); }
-function hitTrain() {
+function closeTrain(sessionId) {
+  if (sessionId !== undefined && (!trainSession || trainSession.id !== sessionId)) return;
   cancelAnimationFrame(trainAnim);
-  const dist = Math.abs(trainPos - 50);
-  const stat = $("#train-stat").value;
-  const gain = dist <= 3 ? 3 : dist <= 8 ? 2 : dist <= 18 ? 1 : 0;
-  S.energy = clamp(S.energy - 18); S.hunger = clamp(S.hunger - 10);
-  S.bond = clamp(S.bond + 2);
-  if (gain > 0) {
-    if (stat === "hp") { S.maxHp += gain * 2; S.hp += gain * 2; }
-    else S[stat] += gain;
-    gainXp(6 + gain * 3);
-    $("#train-result").textContent = gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${gain}.`;
-    setMood("happy", 3); setPose("train", 3); burst("star", 16);
-  } else {
-    gainXp(2);
-    $("#train-result").textContent = "Errou a zona… mas valeu o esforço (+2 XP).";
-    setMood("sad", 1.6);
-  }
-  save(); render();
-  setTimeout(closeTrain, 1300);
+  clearTimeout(trainCloseTimer);
+  trainSession = null;
+  $("#train-modal").classList.add("hidden");
 }
-
-function evolve() {
-  if (!canEvolve()) return;
+function hitTrain() {
+  const result = resolveTrain(trainSession, trainPos, $("#train-stat").value);
+  if (!result) return; // um resultado só por abertura do modal
+  cancelAnimationFrame(trainAnim);
+  $("#train-hit").disabled = true;
+  return transact("train-result", () => {
+  applyTrainResult(S, result);
+  gainXp(result.xp);
+  if (result.gain > 0) {
+    $("#train-result").textContent = result.gain === 3 ? "🎯 PERFEITO! Atributo +3!" : `Bom treino! Atributo +${result.gain}.`;
+    setMood("happy", 3); setPose("train", 3); burst("star", 16);
+    sayPhrase(result.gain === 3 ? "train_perfect" : "train_good");
+  } else {
+    $("#train-result").textContent = "Errou a zona… mas valeu o esforço (+2 XP).";
+    setMood("sad", 1.6); sayPhrase("train_miss");
+  }
+  render();
+  }, { after: () => {
+    const id = result.sessionId;
+    trainCloseTimer = setTimeout(() => closeTrain(id), 1300);
+  } });
+}
+function evolve(force = false) {
+  return transact("evolve", () => {
+  if (!force && !canEvolve()) return;
+  if (S.stage >= 2) return;
   const before = species().name;
+  const evoKind = line().kind;
   S.stage++;
   S.maxHp += 14; S.hp = S.maxHp; S.atk += 4; S.def += 3; S.spd += 2;
   S.happy = 100; S.bond = clamp(S.bond + 10);
   setMood("happy", 5); setPose("evolve", 5); burst("star", 42); burst("heart", 22);
-  say(`Eu era ${before}… agora sou ${species().name}, ${species().title}!`);
+  say(`Eu era ${before}… agora sou ${species().name}, ${species().title}!`, 6);
   toast(`✨ ${before} evoluiu para ${species().name}!`);
-  save(); render();
+  const evo = { kind: evoKind, fromName: before,
+    toName: species().name, toTitle: species().title };
+  uiEffect(() => showEvolution(evo)); // só depois do commit confirmado
+  render();
+  });
 }
 
 /* ---------- masmorra ---------- */
-function dlog(msg) {
-  const el = $("#dungeon-log");
-  el.innerHTML += `<p>${msg}</p>`;
-  el.scrollTop = el.scrollHeight;
-}
-function updateHud() {
+function updateHudNow() {
   const hud = $("#dungeon-hud");
   if (!dungeon || !S) { hud.classList.add("hidden"); return; }
   hud.classList.remove("hidden");
-  hud.textContent = `Andar ${dungeon.floor} · ❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🪙 ${S.coins}`;
-  $("#floor-label").textContent = `Você está no andar ${dungeon.floor}. Vitórias: ${S.wins}.`;
+  hud.innerHTML = `Andar ${dungeon.floor} · ${ico("icon_heart")} ${Math.ceil(S.hp)}/${S.maxHp} · ${ico("icon_energy")} ${Math.round(S.energy)} · ${ico("icon_coin")} ${S.coins} · ${ico("icon_trophy")} ${S.wins}`;
 }
-function enterDungeon() {
-  if (S.hp <= 5) { toast("Seu monstro está muito machucado — descanse ou use uma poção."); return; }
-  if (S.energy < 10) { toast("Sem energia para explorar — descanse no lar."); return; }
+function playDungeonTransitionNow() {
+  const wrap = $("#dungeon-wrap");
+  if (!wrap) return;
+  wrap.classList.remove("entering");
+  void wrap.offsetWidth; // reinicia a animação cosmética a cada entrada
+  wrap.classList.add("entering");
+  setTimeout(() => wrap.classList.remove("entering"), 700);
+}
+
+/* Transição de encontro + animação de evolução (v37): só apresentação.
+   A batalha/evolução já foram confirmadas na transação antes de a
+   animação aparecer; nada aqui grava, sorteia ou muda regra/save. */
+let encounterFxActive = false, encounterFxTimer = null;
+let evolveFxTimers = [];
+const reducedMotion = () => typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function showEncounterTransition(name, enemyId) {
+  const el = $("#encounter-transition");
+  if (!el) return;
+  const img = $("#encounter-foe-img");
+  const src = iconUri(angleKey(CHAR_BY_ENEMY[enemyId], "frente34")) ||
+    iconUri(OW_BY_ENEMY[enemyId]) || "";
+  if (img) { img.src = src; img.style.display = src ? "" : "none"; }
+  const text = $("#encounter-text");
+  if (text) text.textContent = `Um ${name} selvagem bloqueia o caminho!`;
+  encounterFxActive = true;
+  el.classList.remove("hidden", "show");
+  void el.offsetWidth; // reinicia a animação a cada encontro
+  el.classList.add("show");
+  renderBattleNow(); // botões travados enquanto a transição cobre a tela
+  clearTimeout(encounterFxTimer);
+  encounterFxTimer = setTimeout(hideEncounterTransition, reducedMotion() ? 400 : 1250);
+}
+function hideEncounterTransition() {
+  clearTimeout(encounterFxTimer); encounterFxTimer = null;
+  encounterFxActive = false;
+  const el = $("#encounter-transition");
+  if (el) el.classList.add("hidden");
+  if (el) el.classList.remove("show");
+  renderBattleNow();
+}
+function hideEvolution() {
+  for (const id of evolveFxTimers) clearTimeout(id);
+  evolveFxTimers = [];
+  const el = $("#evolve-overlay");
+  if (el) { el.classList.add("hidden"); el.classList.remove("phase-charge", "phase-flash", "phase-reveal"); }
+}
+function showEvolution(evo) {
+  const el = $("#evolve-overlay");
+  if (!el || !evo) return;
+  hideEvolution();
+  const img = $("#evolve-img"), text = $("#evolve-text");
+  const char = CHAR_BY_KIND[evo.kind];
+  const beforeSrc = iconUri(angleKey(char, "frente")) || iconUri(OW_BY_KIND[evo.kind]) || "";
+  // Sem arte nova por estágio ainda: a revelação usa o sprite existente
+  // maior, em outro ângulo (e a pose especial quando ela existir).
+  const afterSrc = iconUri(poseKey(char, "especial")) ||
+    iconUri(angleKey(char, "frente34")) || beforeSrc;
+  if (img) { img.src = beforeSrc; img.style.display = beforeSrc ? "" : "none"; }
+  if (text) text.textContent = `${evo.fromName} está evoluindo…`;
+  el.classList.remove("hidden", "phase-flash", "phase-reveal");
+  el.classList.add("phase-charge");
+  const k = reducedMotion() ? 0.35 : 1;
+  evolveFxTimers = [
+    setTimeout(() => {
+      el.classList.remove("phase-charge"); el.classList.add("phase-flash");
+    }, 950 * k),
+    setTimeout(() => {
+      if (img && afterSrc) { img.src = afterSrc; img.style.display = ""; }
+      if (text) text.textContent = `${evo.fromName} evoluiu para ${evo.toName}, ${evo.toTitle}!`;
+      el.classList.remove("phase-flash"); el.classList.add("phase-reveal");
+      burstNow("star", 30); burstNow("heart", 16);
+    }, 1600 * k),
+    setTimeout(hideEvolution, 3100 * k),
+  ];
+}
+function updateDungeonButtonNow() {
+  const btn = $("#enter-dungeon");
+  if (!btn || !S) return;
+  let label, gateFloor = S.floor, gateText = "Nenhum andar em andamento. Desça quando estiver pronto.";
+  if (dungeon && dungeon.portalClaimed) {
+    label = `Descer ao andar ${S.floor}`;
+    btn.disabled = false;
+    gateFloor = S.floor; gateText = "Portal aberto. Desça quando estiver pronto.";
+  } else if (dungeon) {
+    label = `Andar ${dungeon.floor} em andamento`;
+    btn.disabled = true;
+    gateFloor = dungeon.floor;
+  } else if (S.dungeonRun && S.dungeonRun.dungeon.portalClaimed) {
+    label = `Descer ao andar ${S.floor}`;
+    btn.disabled = false;
+    gateText = "Portal aberto. Desça quando estiver pronto.";
+  } else if (S.dungeonRun) {
+    label = `Continuar o andar ${S.dungeonRun.dungeon.floor}`;
+    btn.disabled = false;
+    gateFloor = S.dungeonRun.dungeon.floor;
+    gateText = "Seu progresso neste andar está guardado.";
+  } else {
+    label = "Entrar num andar novo";
+    btn.disabled = false;
+  }
+  btn.innerHTML = `${ico("icon_dungeon")}<span>${label}</span>`;
+  const gateFloorEl = $("#dungeon-gate-floor"), gateTextEl = $("#dungeon-empty-text");
+  if (gateFloorEl) gateFloorEl.textContent = `Andar ${gateFloor}`;
+  if (gateTextEl) gateTextEl.textContent = gateText;
+  // durante o andar, nenhum botão de teleporte: voltar é pela aba Lar,
+  // descer é pelo portal no mapa. O botão só aparece fora do andar
+  // ou quando o portal já foi resgatado e falta descer.
+  $("#dungeon-btns").classList.toggle("hidden", !!dungeon && !dungeon.portalClaimed);
+  // Sem andar ativo, canvas/log/dpad não têm função: o hall da masmorra
+  // ocupa a área e o botão fica embaixo, no alcance do dedão (v29).
+  $("#dungeon-empty").classList.toggle("hidden", !!dungeon);
+  $("#dungeon-log").classList.toggle("hidden", !dungeon);
+  $("#dungeon-wrap").classList.toggle("hidden", !dungeon);
+  $("#dungeon-dpad").classList.toggle("hidden", !dungeon);
+}
+function gateMessage(reason) {
+  toast(reason === "hp"
+    ? "Seu monstro está muito machucado — descanse ou use uma poção."
+    : "Sem energia para explorar — descanse no lar.");
+}
+function startFloorIntent() {
   dungeon = generateDungeon(S.floor);
   player = { x: dungeon.start.x, y: dungeon.start.y, px: dungeon.start.x, py: dungeon.start.y };
-  enemyArts = dungeon.enemies.map(() => {
-    const pool = ENEMIES.slice(0, Math.min(ENEMIES.length, 2 + Math.ceil(S.floor / 2)));
-    const base = pool[randInt(0, pool.length - 1)];
-    return { ...base };
+  enemyArts = []; // Fase 1A: encontros invisíveis, nada vagando no mapa
+  clearLog("dungeon");
+  dlog(`🗝️ Você e ${S.name} descem ao andar ${dungeon.floor}. Ache o portal, abra baús — sombras podem surgir a qualquer passo.`);
+  updateHud(); updateDungeonButton(); playDungeonTransition();
+  return { started: true, floor: dungeon.floor };
+}
+function startFloor() {
+  return transact("start-floor", () => {
+    if (isSleeping(S)) { blockedBySleep(); return { started: false }; }
+    const gate = canEnterFreshFloor(S);
+    if (!gate.ok) { gateMessage(gate.reason); return { started: false }; }
+    return startFloorIntent();
   });
-  dungeon.enemies.forEach((e, i) => { e.kind = enemyArts[i]; });
-  $("#enter-dungeon").textContent = "Gerar outro andar";
-  $("#leave-dungeon").classList.remove("hidden");
-  $("#dungeon-log").innerHTML = "";
-  dlog(`🗝️ Você e ${S.name} descem ao andar ${dungeon.floor}. Ache o portal, abra baús, evite ou vença as sombras.`);
-  updateHud();
+}
+function enterDungeon() {
+  if (persistBlocked) { retryPersistBlocked(); return; }
+  if (!S) return;
+  if (isSleeping(S)) { blockedBySleep(); return; }
+  return transact("enter-dungeon", () => {
+    if (isSleeping(S)) { blockedBySleep(); return { entered: false }; }
+    if (S.encounter?.pending || S.battleRun) return { entered: false, recover: true };
+    // andar aberto com portal já resgatado: descer sem repetir bônus
+    if (dungeon && dungeon.portalClaimed) {
+      const gate = canEnterFreshFloor(S);
+      if (!gate.ok) { gateMessage(gate.reason); return { entered: false }; }
+      return startFloorIntent();
+    }
+    if (dungeon) return { entered: true, resumed: true };
+    const restored = restoreDungeonRun(S.dungeonRun);
+    if (restored && !restored.dungeon.portalClaimed) {
+      dungeon = restored.dungeon; player = restored.player;
+      enemyArts = [];
+      dlog(`🗝️ De volta ao andar ${dungeon.floor}, do jeitinho que vocês deixaram.`);
+      updateHud(); updateDungeonButton(); playDungeonTransition();
+      return { entered: true, resumed: true };
+    }
+    const gate = canEnterFreshFloor(S);
+    if (!gate.ok) { gateMessage(gate.reason); return { entered: false }; }
+    return startFloorIntent();
+  }, { after: result => {
+    if (result.ok && result.value?.recover) recoverPendingEncounter();
+    render();
+  } });
 }
 function leaveDungeon(msg) {
+  // Sem escrita: o andar já está serializado no último commit.
   dungeon = null; player = null;
-  $("#leave-dungeon").classList.add("hidden");
-  $("#enter-dungeon").textContent = "Entrar num andar novo";
+  updateDungeonButton();
   if (msg) toast(msg);
   switchTab("home"); render();
 }
+/* Movimento + pressão/proteção + evento especial + criação do encontro
+   na MESMA transação: não existe passo gravado sem o pendente
+   correspondente, e a batalha só abre depois do commit confirmado. */
 function move(dx, dy) {
-  if (!dungeon || inBattle) return;
-  const nx = player.x + dx, ny = player.y + dy;
-  if (!isWalkable(dungeon, nx, ny)) return;
-  player.x = nx; player.y = ny;
-  S.energy = clamp(S.energy - 0.35); S.hunger = clamp(S.hunger - 0.2);
-
-  const chest = dungeon.chests.find(c => !c.opened && c.x === nx && c.y === ny);
-  if (chest) {
-    chest.opened = true; S.chestsOpened++;
-    const charm = S.inv.amuleto ? 1.25 : 1;
-    const coins = Math.round(randInt(18, 40) * charm * (1 + dungeon.floor * 0.12));
-    S.coins += coins;
-    if (Math.random() < 0.45) { const it = Math.random() < 0.5 ? "pocao" : "fruta"; S.inv[it] = (S.inv[it] || 0) + 1; dlog(`🧰 Baú! +🪙${coins} e ${ITEMS[it].icon} ${ITEMS[it].name}.`); }
-    else dlog(`🧰 Baú! +🪙${coins} moedas.`);
-    gainXp(5);
+  facing = dx > 0 ? "frente34" : dx < 0 ? "frente34-esq" : dy > 0 ? "frente" : "costas";
+  if (persistBlocked) { retryPersistBlocked(); return; }
+  if (!dungeon || inBattle || !S) return;
+  if (isSleeping(S)) {
+    if (Date.now() - lastSleepNudge > 2500) blockedBySleep();
+    return;
   }
-  if (nx === dungeon.exit.x && ny === dungeon.exit.y) {
-    const bonus = 15 + dungeon.floor * 5;
-    S.coins += bonus; S.floor++;
-    dlog(`🌀 Portal! +🪙${bonus} de bônus. Próximo andar: ${S.floor}.`);
-    toast(`Andar concluído! +🪙${bonus}. Descendo ao andar ${S.floor}…`);
-    save(); enterDungeon(); render(); return;
-  }
-  const foe = dungeon.enemies.find(e => e.alive && e.x === nx && e.y === ny);
-  if (foe) { startBattle(foe); save(); render(); return; }
-  // sombras vagam de vez em quando
-  if (Math.random() < 0.4) {
-    for (const e of dungeon.enemies) {
-      if (!e.alive || Math.random() < 0.55) continue;
-      const dirs = [[1,0],[-1,0],[0,1],[0,-1]].sort(() => Math.random() - 0.5);
-      for (const [ex, ey] of dirs) {
-        const tx = e.x + ex, ty = e.y + ey;
-        if (isWalkable(dungeon, tx, ty) && !(tx === player.x && ty === player.y) &&
-            !dungeon.enemies.some(o => o.alive && o !== e && o.x === tx && o.y === ty)) {
-          e.x = tx; e.y = ty; break;
-        }
+  if (S.encounter?.pending || S.battleRun) { recoverPendingEncounter(); return; }
+  let captured = null;
+  return transact("move", () => {
+    if (!dungeon || !player || inBattle || S.battleRun) return { moved: false };
+    if (isSleeping(S)) { blockedBySleep(); return { moved: false }; }
+    if (S.encounter?.pending) return { moved: false, recover: true };
+    const nx = player.x + dx, ny = player.y + dy;
+    if (!isWalkable(dungeon, nx, ny)) return { moved: false }; // colisão: nada muda
+    player.x = nx; player.y = ny; // movimento válido confirmado
+    S.energy = clamp(S.energy - 0.35); S.hunger = clamp(S.hunger - 0.2);
+    const chest = dungeon.chests.find(c => !c.opened && c.x === nx && c.y === ny);
+    const portal = nx === dungeon.exit.x && ny === dungeon.exit.y;
+    const region = regionTypeAt(dungeon, nx, ny);
+    // Proteção -> região segura -> pressão -> evento especial -> sorteio.
+    const step = stepEncounter(S.encounter, { region, special: !!(chest || portal) });
+    captured = { dx, dy, nx, ny, region, portal,
+      pressure: S.encounter.pressure, protection: S.encounter.protection,
+      chest: null, portalBonus: null, pending: null };
+    if (chest) {
+      chest.opened = true; chest.openedAt = Date.now(); S.chestsOpened++;
+      const coins = chestCoins(dungeon.floor, !!S.inv.amuleto);
+      const item = Math.random() < 0.45 ? (Math.random() < 0.5 ? "pocao" : "fruta") : null;
+      captured.chest = { coins, item };
+      S.coins += coins;
+      if (item) { S.inv[item] = (S.inv[item] || 0) + 1; dlog(`Baú! +${coins} moedas e ${ITEMS[item].name}.`); }
+      else dlog(`Baú! +${coins} moedas.`);
+      gainXp(5);
+    }
+    if (portal) {
+      const bonus = claimPortal(dungeon); // uma vez só, mesmo se não puder descer
+      captured.portalBonus = bonus;
+      if (bonus !== null) {
+        S.coins += bonus; S.floor++;
+        dlog(`Portal! +${bonus} moedas de bônus. Próximo andar: ${S.floor}.`);
+        toast(`Andar concluído! +${bonus} moedas.`);
+      }
+      render();
+      return { moved: true, portal: true };
+    }
+    if (step.encounter) {
+      const pending = createEncounterPending(region);
+      captured.pending = pending;
+      captured.pressure = 0;
+      render();
+      return { moved: true, encounter: true, pending };
+    }
+    render();
+    return { moved: true };
+  }, { after: result => {
+    if (!result.ok) {
+      if (captured && !result.adopted) {
+        // Snapshot restaurado; intenção capturada preservada para retry
+        // idêntico (passo, baú/portal/encontro), sem novo sorteio.
+        persistBlocked = { kind: "move", id: captured.pending?.id || null, outcome: captured };
+        toast(captured.pending
+          ? "Não foi possível salvar o encontro. Toque numa seta para tentar de novo."
+          : "Não foi possível salvar o movimento. Toque numa seta para tentar de novo.");
+      }
+      render();
+      return;
+    }
+    if (result.value?.recover) { recoverPendingEncounter(); return; }
+    if (result.value?.portal) { enterDungeon(); return; }
+    if (result.value?.encounter) {
+      const pending = result.value.pending;
+      if (verifyPersistedEncounter(result.stored, pending)) startPendingBattle(pending);
+      else {
+        persistBlocked = { kind: "encounter", id: pending.id, pending,
+          dx, dy, region: pending.region };
+        toast("Não foi possível salvar o encontro. Toque numa seta para tentar de novo.");
       }
     }
-  }
-  save(); render();
+  } });
 }
 
-/* ---------- batalha ---------- */
-function blog(msg) {
-  const el = $("#battle-log");
-  el.innerHTML += `<p>${msg}</p>`; el.scrollTop = el.scrollHeight;
-}
-function startBattle(foe) {
-  inBattle = true;
-  const scale = 1 + (dungeon.floor - 1) * 0.22;
-  const base = foe.kind;
-  battle = {
-    foe, shakeMine: 0, shakeFoe: 0, busy: false,
-    name: base.name, kind: base.kind, colors: base.colors,
+/* Fase 1A: pendente (id, inimigo da tabela existente, andar, região,
+   posição de retorno após o movimento e molde) criado dentro da
+   transação do movimento e confirmado no readback antes da batalha. */
+function encounterTemplate(base, floor) {
+  const scale = 1 + (floor - 1) * 0.22;
+  return {
+    name: base.name, kind: base.kind, colors: base.colors, enemyId: base.id,
     hp: Math.round(base.hp * scale), maxHp: Math.round(base.hp * scale),
     atk: Math.round(base.atk * scale), def: base.def, spd: base.spd,
     xp: Math.round(base.xp * scale),
     coins: Math.round(randInt(base.coins[0], base.coins[1]) * scale * (S.inv.amuleto ? 1.25 : 1)),
+    phase: "player",
   };
-  $("#battle-title").textContent = `Um ${battle.name} selvagem bloqueia o caminho!`;
-  $("#battle-log").innerHTML = "";
-  $("#battle-modal").classList.remove("hidden");
-  blog(`⚔️ ${S.name} (Nv.${S.level}) contra ${battle.name} do andar ${dungeon.floor}.`);
-  renderBattle();
 }
-function renderBattle() {
+function createEncounterPending(region) {
+  const base = pickEncounterEnemy(dungeon.floor);
+  const pending = {
+    id: `enc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+    enemyId: base.id, floor: dungeon.floor, region,
+    returnPos: { x: player.x, y: player.y },
+    template: encounterTemplate(base, dungeon.floor),
+  };
+  S.encounter.pending = pending;
+  S.encounter.pressure = 0;
+  return pending;
+}
+/* Retry controlado: reaplica a intenção capturada exatamente como foi
+   sorteada — mesmo encontro/resolução, sem novo sorteio, sem outro
+   id/inimigo e sem consumir movimento/proteção. */
+function retryPersistBlocked() {
+  if (!persistBlocked || !S) return Promise.resolve(false);
+  const blocked = persistBlocked;
+  if (blocked.kind === "move") {
+    const o = blocked.outcome;
+    return transact("retry-move", () => {
+      if (!dungeon || !player || S.battleRun) return { ready: false, recover: true };
+      if (S.encounter?.pending && S.encounter.pending.id !== o.pending?.id)
+        return { ready: false, recover: true };
+      const atOrigin = player.x === o.nx - o.dx && player.y === o.ny - o.dy;
+      const atDest = player.x === o.nx && player.y === o.ny;
+      if (!atOrigin && !atDest) return { ready: false, recover: true };
+      player.x = o.nx; player.y = o.ny; player.px = o.nx; player.py = o.ny;
+      if (atOrigin) { S.energy = clamp(S.energy - 0.35); S.hunger = clamp(S.hunger - 0.2); }
+      S.encounter.pressure = o.pressure;
+      S.encounter.protection = o.protection;
+      if (o.chest) {
+        const chest = dungeon.chests.find(c => c.x === o.nx && c.y === o.ny);
+        if (chest && !chest.opened) {
+          chest.opened = true; chest.openedAt = Date.now(); S.chestsOpened++;
+          S.coins += o.chest.coins;
+          if (o.chest.item) S.inv[o.chest.item] = (S.inv[o.chest.item] || 0) + 1;
+          dlog(o.chest.item
+            ? `Baú! +${o.chest.coins} moedas e ${ITEMS[o.chest.item].name}.`
+            : `Baú! +${o.chest.coins} moedas.`);
+          gainXp(5);
+        }
+      }
+      if (o.portal && !dungeon.portalClaimed) {
+        claimPortal(dungeon);
+        if (o.portalBonus !== null) {
+          S.coins += o.portalBonus; S.floor++;
+          dlog(`Portal! +${o.portalBonus} moedas de bônus. Próximo andar: ${S.floor}.`);
+          toast(`Andar concluído! +${o.portalBonus} moedas.`);
+        }
+      }
+      if (o.pending) S.encounter.pending = clone(o.pending);
+      render();
+      return { ready: true, portal: o.portal, pending: o.pending };
+    }, { after: result => {
+      if (result.ok && result.value?.ready) {
+        persistBlocked = null;
+        if (result.value.pending) {
+          if (verifyPersistedEncounter(result.stored, result.value.pending))
+            startPendingBattle(result.value.pending);
+          else persistBlocked = blocked;
+        } else if (result.value.portal) enterDungeon();
+      } else if (result.value?.recover) {
+        persistBlocked = null;
+        recoverPendingEncounter();
+      } else if (!result.adopted) {
+        toast("Ainda não foi possível salvar. Toque numa seta para tentar de novo.");
+        render();
+      }
+    } });
+  }
+  if (blocked.kind === "battle-action") {
+    persistBlocked = null;
+    return battleAction(blocked.captured.action, blocked.captured);
+  }
+  if (blocked.kind === "encounter") {
+    const { pending, dx = 0, dy = 0 } = blocked;
+    if (!pending) { persistBlocked = null; return Promise.resolve(false); }
+    if (verifyPersistedEncounter(readStored().parsed, pending)) {
+      persistBlocked = null;
+      startPendingBattle(pending);
+      return Promise.resolve(true);
+    }
+    return transact("retry-encounter", () => {
+      if (S.encounter?.pending?.id === pending.id) return { ready: true };
+      if (S.encounter?.pending || S.battleRun) return { ready: false, recover: true };
+      if (!dungeon || !player) return { ready: false };
+      // Reaplica o movimento capturado sobre o estado vigente.
+      player.x = pending.returnPos.x; player.y = pending.returnPos.y;
+      player.px = pending.returnPos.x; player.py = pending.returnPos.y;
+      S.energy = clamp(S.energy - 0.35); S.hunger = clamp(S.hunger - 0.2);
+      S.encounter.pending = clone(pending);
+      S.encounter.pressure = 0;
+      render();
+      return { ready: true };
+    }, { after: result => {
+      if (result.ok && result.value?.ready &&
+          verifyPersistedEncounter(result.stored || readStored().parsed, pending)) {
+        persistBlocked = null;
+        startPendingBattle(pending);
+      } else if (result.value?.recover) {
+        persistBlocked = null;
+        recoverPendingEncounter();
+      } else if (!result.adopted) {
+        toast("Ainda não foi possível salvar o encontro. Toque numa seta para tentar de novo.");
+        render();
+      }
+    } });
+  }
+  // resolution: reaplica o resultado capturado uma única vez
+  if (blocked.id && verifyPersistedResolution(readStored().parsed, blocked.id)) {
+    persistBlocked = null;
+    render();
+    return Promise.resolve(true);
+  }
+  persistBlocked = null; // endBattle recoloca o bloqueio se falhar de novo
+  return endBattle(blocked.result, blocked.captured || {});
+}
+function startPendingBattle(pending) {
+  const t = pending.template || {};
+  const foe = { alive: true, encounterId: pending.id,
+    kind: { id: pending.enemyId, name: t.name, kind: t.kind, colors: t.colors } };
+  switchTab("dungeon");
+  return startBattle(foe, { ...clone(t), foe, encounterId: pending.id,
+    returnPos: clone(pending.returnPos), shakeMine: 0, shakeFoe: 0, busy: false },
+    { encounterTransition: true });
+}
+// Reload/adoção com pendente e sem battleRun: retoma o mesmo encontro,
+// somente se confirmado no armazenamento.
+function recoverPendingEncounter() {
+  if (!S || !dungeon) return "none";
+  const pending = S.encounter?.pending || null;
+  if (!pending) {
+    if (inBattle && battle) { presentBattleUi(false); return "active"; }
+    return "none";
+  }
+  const pendingId = pending.id;
+  const stored = readStored().parsed;
+  const busy = () => txBusy || inTx || adopting || txQueue.length > 0;
+  // Resolução remota tem precedência sobre apresentar batalha ativa antiga:
+  // aba atrasada nunca ressuscita combate já resolvido.
+  if (stored?.encounter?.lastResolvedId === pendingId &&
+      !stored.encounter?.pending && !stored.battleRun) {
+    if (busy()) return "deferred";
+    syncFromStorage();
+    return "resolved";
+  }
+  if (inBattle && battle) {
+    if (battle.encounterId === pendingId) {
+      presentBattleUi(false);
+      return "active";
+    }
+    return "deferred"; // batalha ativa diferente: nunca substituir
+  }
+  const localBattle = restoreBattle(S.battleRun, dungeon);
+  if (stored?.battleRun?.encounterId === pendingId &&
+      stored?.encounter?.pending?.id === pendingId &&
+      !(localBattle && S.battleRun?.encounterId === pendingId)) {
+    if (busy()) return "deferred";
+    syncFromStorage();
+    return "deferred";
+  }
+  if (S.battleRun?.encounterId === pendingId && localBattle) {
+    switchTab("dungeon");
+    startBattle(localBattle.foe, localBattle);
+    return "starting";
+  }
+  if (S.battleRun && S.battleRun.encounterId !== pendingId) return "deferred";
+  if (!verifyPersistedEncounter(stored, pending)) {
+    persistBlocked = { kind: "encounter", id: pendingId, pending: clone(pending),
+      dx: 0, dy: 0, region: pending.region };
+    toast("Não foi possível salvar o encontro. Toque numa seta para tentar de novo.");
+    return "blocked";
+  }
+  startPendingBattle(pending);
+  return "starting";
+}
+
+/* ---------- batalha ---------- */
+/* Apresentação idempotente por encounterId: chamar de novo para a mesma
+   batalha só garante modal/título/botões visíveis, sem repetir transição,
+   sorteio ou gravação. É o que faz cada aba convergir para a batalha
+   persistida mesmo quando uma adoção escondeu o modal no meio do caminho. */
+function presentBattleUi(encounterTransition) {
+  uiEffect(() => {
+    if (!battle) return;
+    $("#battle-title").textContent = `Um ${battle.name} selvagem bloqueia o caminho!`;
+    $("#battle-modal").classList.remove("hidden");
+    renderLogNow("battle");
+    if (encounterTransition) showEncounterTransition(battle.name, battle.enemyId);
+    else renderBattleNow();
+  });
+}
+function startBattle(foe, saved = null, opts = {}) {
+  let prepared = null;
+  return transact("start-battle", () => {
+    if (!S || !dungeon) return { started: false };
+    // Revalida sobre o estado vigente: batalha já resolvida em outra aba
+    // não reabre; pendente diferente do pretendido não é substituído.
+    const encounterId = saved?.encounterId || foe.encounterId || null;
+    if (encounterId && S.encounter?.lastResolvedId === encounterId)
+      return { started: false, resolved: true };
+    if (encounterId && S.encounter?.pending && S.encounter.pending.id !== encounterId)
+      return { started: false, recover: true };
+    if (inBattle && battle && battle.encounterId === encounterId) {
+      presentBattleUi(false); // já em batalha: só garante o modal visível
+      return { started: true, already: true };
+    }
+    inBattle = true;
+    if (saved) {
+      battle = saved; // retomada: mesmo inimigo, mesmos HPs
+    } else {
+      const scale = 1 + (dungeon.floor - 1) * 0.22;
+      const base = foe.kind;
+      battle = {
+        foe, shakeMine: 0, shakeFoe: 0, busy: false, phase: "player",
+        name: base.name, kind: base.kind, colors: base.colors, enemyId: base.id,
+        hp: Math.round(base.hp * scale), maxHp: Math.round(base.hp * scale),
+        atk: Math.round(base.atk * scale), def: base.def, spd: base.spd,
+        xp: Math.round(base.xp * scale),
+        coins: Math.round(randInt(base.coins[0], base.coins[1]) * scale * (S.inv.amuleto ? 1.25 : 1)),
+      };
+    }
+    battle.encounterId = battle.encounterId || foe.encounterId || null;
+    battle.returnPos = battle.returnPos || foe.returnPos || null;
+    if (!saved) {
+      clearLog("battle");
+      blog(`⚔️ ${S.name} (Nv.${S.level}) contra ${battle.name} do andar ${dungeon.floor}.`);
+    } else if (!normalizeLogs().battle.length) {
+      blog(`⚔️ A batalha continua: ${S.name} contra ${battle.name} do andar ${dungeon.floor}.`);
+    }
+    prepared = battle;
+    // Encontro novo: a transição cobre a tela e a batalha abre embaixo
+    // dela (persistência/turnos intactos). Retomada não repete a cena.
+    presentBattleUi(!!opts.encounterTransition);
+    renderBattle();
+    return { started: true, saved: !!saved };
+  }, { after: result => {
+    if (!result.ok) {
+      const pending = S?.encounter?.pending;
+      if (pending) {
+        persistBlocked = { kind: "encounter", id: pending.id, pending: clone(pending),
+          dx: 0, dy: 0, region: pending.region };
+        toast("Não foi possível salvar a batalha. Toque numa seta para tentar de novo.");
+      }
+      render();
+      return;
+    }
+    if (result.value?.recover) { recoverPendingEncounter(); return; }
+    if (!result.value?.started || result.value.already || !battle) { render(); return; }
+    // Retomada consistente: golpe fatal já dado resolve sem resposta;
+    // resposta pendente executa uma vez antes de liberar os controles.
+    if (battle.hp <= 0) endBattle("win");
+    else if (S.hp <= 0) endBattle("lose");
+    else if (battle.phase === "enemy-pending") setTimeout(foeTurn, 350);
+    else if (battle.phase === "flee-pending") setTimeout(() => endBattle("flee"), 500);
+  } });
+}
+function renderBattleNow() {
+  if (!S || !battle) return;
   $("#battle-mine-name").textContent = `${S.name} · Nv.${S.level}`;
   $("#battle-foe-name").textContent = battle.name;
   $("#battle-mine-fill").style.width = `${clamp(S.hp / S.maxHp * 100)}%`;
   $("#battle-foe-fill").style.width = `${clamp(battle.hp / battle.maxHp * 100)}%`;
-  $("#battle-mine-text").textContent = `❤️ ${Math.ceil(S.hp)}/${S.maxHp} · 🧪 poções: ${S.inv.pocao || 0}`;
-  $("#battle-foe-text").textContent = `❤️ ${Math.ceil(battle.hp)}/${battle.maxHp}`;
-  document.querySelectorAll("[data-battle]").forEach(b => b.disabled = battle.busy);
+  $("#battle-mine-text").innerHTML = `${ico("icon_heart")} ${Math.ceil(S.hp)}/${S.maxHp} · ${ico("icon_potion")} poções: ${S.inv.pocao || 0}`;
+  $("#battle-foe-text").innerHTML = `${ico("icon_heart")} ${Math.ceil(battle.hp)}/${battle.maxHp}`;
+  document.querySelectorAll("[data-battle]").forEach(b => b.disabled = battle.busy || encounterFxActive);
 }
-function damage(atk, def, mult = 1) {
-  const crit = Math.random() < 0.12;
-  const raw = atk * mult * rand(0.85, 1.2) * (crit ? 1.7 : 1);
-  return { dmg: Math.max(1, Math.round(raw - def * 0.55)), crit };
-}
-function endBattle(result) {
-  inBattle = false;
-  $("#battle-modal").classList.add("hidden");
-  if (result === "win") {
-    battle.foe.alive = false; S.wins++;
-    S.coins += battle.coins; S.bond = clamp(S.bond + 3); S.happy = clamp(S.happy + 6);
-    gainXp(battle.xp);
-    dlog(`🏆 Vitória sobre ${battle.name}! +🪙${battle.coins}, +${battle.xp} XP.`);
-    if (Math.random() < 0.3) { S.inv.fruta = (S.inv.fruta || 0) + 1; dlog("🍎 A sombra derrubou uma Fruta da Penumbra."); }
-  } else if (result === "flee") {
-    dlog(`🏃 Vocês recuaram do ${battle.name}.`);
-    player.x = dungeon.start.x; player.y = dungeon.start.y;
-  } else if (result === "lose") {
-    S.hp = Math.max(1, Math.ceil(S.maxHp * 0.25)); S.happy = clamp(S.happy - 15);
-    const lost = Math.min(S.coins, 20); S.coins -= lost;
-    leaveDungeon(`${S.name} desmaiou e acordou no lar. Perdeu 🪙${lost}. Descanse e tente de novo.`);
-  }
-  battle = null; save(); render();
-}
-function foeTurn() {
-  if (battle.hp <= 0) return endBattle("win");
-  const { dmg, crit } = damage(battle.atk, S.def);
-  S.hp -= dmg; battle.shakeMine = 1;
-  blog(`${battle.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
-  renderBattle();
-  if (S.hp <= 0) { S.hp = 0; setTimeout(() => endBattle("lose"), 700); return; }
-  battle.busy = false; renderBattle();
-}
-function battleAction(action) {
-  if (!battle || battle.busy) return;
-  battle.busy = true; renderBattle();
-  const after = () => setTimeout(foeTurn, 650);
-  if (action === "attack" || action === "skill") {
-    if (action === "skill" && S.energy < 12) {
-      blog("⚡ Sem energia para a habilidade!"); battle.busy = false; renderBattle(); return;
+/* Resolução como intenção transacional: dentro do lock, se outra
+   instância já resolveu o mesmo encounterId, adota e sai sem efeitos.
+   Recompensa/penalidade/proteção/retorno gravam na mesma escrita.
+   Falha de gravação restaura o snapshot e preserva a intenção capturada
+   (resultado + sorteio da fruta) para retry sem re-sortear. */
+function endBattle(result, captured = {}) {
+  if (!battle || battle.ended) return Promise.resolve(false);
+  const encounterId = battle.encounterId ||
+    (S.encounter?.pending && S.encounter.pending.id) || null;
+  return transact("resolve-battle", () => {
+    if (!battle || battle.ended) return { resolved: false };
+    S.encounter = normalizeEncounter(S.encounter);
+    if (encounterId && S.encounter.lastResolvedId === encounterId)
+      return { resolved: false, already: true };
+    const returnPos = battle.returnPos ||
+      (S.encounter.pending && S.encounter.pending.returnPos) || null;
+    if (!claimEncounterResolution(S.encounter, encounterId))
+      return { resolved: false, already: true };
+    battle.ended = true;
+    inBattle = false;
+    S.battleRun = null;
+    let leaveMsg = null;
+    if (result === "win") {
+      battle.foe.alive = false; S.wins++;
+      S.coins += battle.coins; S.bond = clamp(S.bond + 3); S.happy = clamp(S.happy + 6);
+      gainXp(battle.xp);
+      dlog(`Vitória sobre ${battle.name}! +${battle.coins} moedas, +${battle.xp} XP.`);
+      if (captured.fruit === undefined) captured.fruit = Math.random() < 0.3;
+      if (captured.fruit) { S.inv.fruta = (S.inv.fruta || 0) + 1; dlog("A sombra derrubou uma Fruta da Penumbra."); }
+      if (returnPos && player) { player.x = returnPos.x; player.y = returnPos.y; player.px = returnPos.x; player.py = returnPos.y; }
+    } else if (result === "flee") {
+      dlog(`🏃 Vocês recuaram do ${battle.name}.`);
+      if (returnPos && player) { player.x = returnPos.x; player.y = returnPos.y; player.px = returnPos.x; player.py = returnPos.y; }
+      else returnToFloorStart(dungeon, player);
+    } else if (result === "lose") {
+      returnToFloorStart(dungeon, player); // derrota: fluxo existente preservado
+      S.hp = Math.max(1, Math.ceil(S.maxHp * 0.25)); S.happy = clamp(S.happy - 15);
+      const lost = Math.min(S.coins, 20); S.coins -= lost;
+      leaveMsg = `${S.name} desmaiou e acordou no lar. Perdeu ${lost} moedas. Descanse e tente de novo.`;
     }
-    if (action === "skill") S.energy = clamp(S.energy - 12);
-    const { dmg, crit } = damage(S.atk, battle.def, action === "skill" ? 1.65 : 1);
-    battle.hp -= dmg; battle.shakeFoe = 1;
-    blog(action === "skill"
-      ? `✨ ${line().skill}! ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`
-      : `⚔️ ${S.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
-    renderBattle(); after();
-  } else if (action === "potion") {
-    if (!useItem("pocao")) { blog("🧪 Sem poções na mochila!"); battle.busy = false; renderBattle(); return; }
-    S.hp = Math.min(S.maxHp, S.hp + 40);
-    blog(`🧪 Poção de Lume: +40 de vida.`); renderBattle(); after();
-  } else if (action === "flee") {
-    const chance = clamp(0.45 + (S.spd - battle.spd) * 0.04, 0.15, 0.9);
-    if (Math.random() < chance) { blog("🏃 Fugiram!"); setTimeout(() => endBattle("flee"), 500); }
-    else { blog("🏃 Não conseguiu fugir!"); after(); }
+    battle = null;
+    uiEffect(() => $("#battle-modal").classList.add("hidden"));
+    render();
+    return { resolved: true, leaveMsg };
+  }, { after: tx => {
+    if (!tx.ok) {
+      if (!tx.adopted) {
+        persistBlocked = { kind: "resolution", id: encounterId, result, captured };
+        inBattle = false; // modal fecha; retry pela seta reaplica a intenção
+        $("#battle-modal").classList.add("hidden");
+        toast("Não foi possível salvar o resultado da batalha. Toque numa seta para tentar de novo.");
+      }
+      render();
+      return;
+    }
+    if (tx.value?.leaveMsg) leaveDungeon(tx.value.leaveMsg);
+    else render();
+  } });
+}
+function foeTurn(captured = null) {
+  if (!battle || battle.ended) return Promise.resolve(false);
+  return transact("foe-turn", () => {
+    if (!battle || battle.ended) return { acted: false };
+    if (battle.hp <= 0) return { acted: false, win: true };
+    let r;
+    if (captured) {
+      // Retry com o dano já sorteado: consome a pendência e aplica o mesmo valor.
+      if (battle.phase !== "enemy-pending") return { acted: false };
+      setBattlePhase(battle, "player");
+      S.hp -= captured.dmg;
+      r = { acted: true, ...captured };
+    } else {
+      r = applyEnemyTurn(battle, S); // resposta pendente: dano uma vez só
+      if (r.acted) captured = { dmg: r.dmg, crit: r.crit };
+    }
+    if (!r.acted) return { acted: false };
+    battle.shakeMine = 1;
+    blog(`${battle.name} ataca: ${r.dmg} de dano${r.crit ? " CRÍTICO!" : ""}.`);
+    if (S.hp <= 0) { S.hp = 0; battle.busy = true; }
+    renderBattle();
+    return { acted: true, defeated: S.hp <= 0 };
+  }, { after: tx => {
+    if (!tx.ok) {
+      if (!tx.adopted && captured) setTimeout(() => foeTurn(captured), 1200);
+      return;
+    }
+    setBattleFx("foe", "ataque", 0.7); setBattleFx("mine", "dor", 0.7);
+    if (tx.value?.win) endBattle("win");
+    else if (tx.value?.defeated) setTimeout(() => endBattle("lose"), 700);
+  } });
+}
+function battleAction(action, captured = null) {
+  if (persistBlocked?.kind === "battle-action" && !captured) {
+    const blocked = persistBlocked;
+    persistBlocked = null;
+    return battleAction(blocked.captured.action, blocked.captured);
   }
-  save();
+  if (!battle || battle.busy || battle.phase !== "player") return Promise.resolve(false);
+  const encounterId = battle.encounterId;
+  return transact("battle-action", () => {
+    if (!battle || battle.ended || battle.phase !== "player" ||
+        battle.encounterId !== encounterId) return { acted: false };
+    const invalid = msg => {
+      blog(msg); setBattlePhase(battle, "player"); battle.busy = false;
+      renderBattle();
+      return { acted: false, invalid: true };
+    };
+    if (captured) {
+      // Retry idêntico: mesmo dano/cura/fuga já sorteados, sem re-sortear.
+      if (captured.action === "attack" || captured.action === "skill") {
+        if (captured.action === "skill") S.energy = clamp(S.energy - 12);
+        battle.hp -= captured.dmg;
+        battle.shakeFoe = 1;
+        blog(captured.action === "skill"
+          ? `✨ ${line().skill}! ${captured.dmg} de dano${captured.crit ? " CRÍTICO!" : ""}.`
+          : `⚔️ ${S.name} ataca: ${captured.dmg} de dano${captured.crit ? " CRÍTICO!" : ""}.`);
+        setBattlePhase(battle, "enemy-pending");
+      } else if (captured.action === "potion") {
+        const r = applyItemUse(S, "pocao");
+        if (!r.ok) return invalid("🧪 Sem poções na mochila!");
+        blog("🧪 Poção de Lume: +40 de vida.");
+        setBattlePhase(battle, "enemy-pending");
+      } else if (captured.action === "flee") {
+        blog(captured.fleeSuccess ? "🏃 Fugiram!" : "🏃 Não conseguiu fugir!");
+        setBattlePhase(battle, captured.fleeSuccess ? "flee-pending" : "enemy-pending");
+      }
+      renderBattle();
+      return { acted: true, next: captured.next };
+    }
+    if (action === "attack" || action === "skill") {
+      lastBattleAction = action;
+      if (action === "skill" && S.energy < 12) return invalid("Sem energia para a habilidade!");
+      if (action === "skill") S.energy = clamp(S.energy - 12);
+      const { dmg, crit } = applyPlayerAttack(battle, S.atk, action === "skill" ? 1.65 : 1);
+      captured = { action, dmg, crit, next: "foe" };
+      battle.shakeFoe = 1;
+      blog(action === "skill"
+        ? `✨ ${line().skill}! ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`
+        : `⚔️ ${S.name} ataca: ${dmg} de dano${crit ? " CRÍTICO!" : ""}.`);
+      setBattlePhase(battle, "enemy-pending");
+      renderBattle();
+      return { acted: true, next: "foe" };
+    }
+    if (action === "potion") {
+      const r = applyItemUse(S, "pocao");
+      if (!r.ok) return invalid(r.reason === "full-hp"
+        ? "🧪 A vida já está cheia — guarda a poção."
+        : "🧪 Sem poções na mochila!");
+      captured = { action, next: "foe" };
+      blog("🧪 Poção de Lume: +40 de vida.");
+      setBattlePhase(battle, "enemy-pending");
+      renderBattle();
+      return { acted: true, next: "foe" };
+    }
+    if (action === "flee") {
+      const chance = clamp(0.45 + (S.spd - battle.spd) * 0.04, 0.15, 0.9);
+      const fleeSuccess = Math.random() < chance;
+      captured = { action, fleeSuccess, next: fleeSuccess ? "flee" : "foe" };
+      blog(fleeSuccess ? "🏃 Fugiram!" : "🏃 Não conseguiu fugir!");
+      setBattlePhase(battle, fleeSuccess ? "flee-pending" : "enemy-pending");
+      renderBattle();
+      return { acted: true, next: captured.next };
+    }
+    return { acted: false };
+  }, { after: tx => {
+    if (!tx.ok) {
+      if (captured && !tx.adopted) {
+        persistBlocked = { kind: "battle-action", id: encounterId, captured };
+        toast("Não foi possível salvar a ação. Toque num botão da batalha para tentar de novo.");
+      }
+      render();
+      return;
+    }
+    if (captured?.action === "attack") { setBattleFx("mine", "ataque", 0.7); setBattleFx("foe", "dor", 0.7); }
+    else if (captured?.action === "skill") { setBattleFx("mine", "especial", 0.85); setBattleFx("foe", "dor", 0.85); }
+    else if (captured?.action === "potion") setBattleFx("mine", "feliz", 0.8);
+    else if (captured?.action === "flee") setBattleFx("mine", captured.fleeSuccess ? "fuga" : "dor", 0.7);
+    if (tx.value?.next === "foe") setTimeout(foeTurn, 650);
+    else if (tx.value?.next === "flee") setTimeout(() => endBattle("flee"), 500);
+  } });
 }
 
 /* ---------- telas / abas ---------- */
 const SCREENS = ["home", "dungeon", "shop", "menu", "status", "story", "settings"];
-function switchTab(name) {
+function switchTabNow(name) {
+  if (name === "dungeon" && S && isSleeping(S) && !inBattle) { blockedBySleep(); return; }
+  applyTab(name);
+}
+function applyTabNow(name) {
   const navName = ["status", "story", "settings"].includes(name) ? "menu" : name;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === navName));
   for (const n of SCREENS)
     $(`#tab-${n}`).classList.toggle("hidden", n !== name);
 }
-function showGame() {
+function showGameNow(greet = true) {
   $("#starter-screen").classList.add("hidden");
   $("#game-screen").classList.remove("hidden");
-  say(`Oi! Sou ${S.name}. A gente vai explorar hoje?`);
+  if (greet) sayPhrase("greet");
   render();
 }
 let starterChoice = LINES[0].id;
@@ -461,11 +1604,20 @@ function showStarter() {
     list.appendChild(btn);
   }
   renderStarterInfo();
-  $("#start-btn").disabled = false;
+  $("#start-btn").disabled = !locksAvailable;
+  showLocksWarning();
   $("#start-btn").onclick = () => {
-    S = newGame(starterChoice, $("#monster-name").value.trim());
-    save(); showGame();
-    toast(`🎉 ${S.name} agora é seu companheiro! Alimente, brinque, treine — depois explore a masmorra.`);
+    const lineId = starterChoice, name = $("#monster-name").value.trim();
+    // Criação somente após reconhecer o estado apagado (tombstone) ou a
+    // ausência de save; se outra aba já criou, adota o dela.
+    return transact("create", () => {
+      S = newGame(lineId, name);
+      S._generation = knownGeneration;
+      dungeon = null; player = null; inBattle = false; battle = null;
+      showGame();
+      toast(`🎉 ${S.name} agora é seu companheiro! Alimente, brinque, treine — depois explore a masmorra.`);
+      return { created: true };
+    }, { kind: "create", after: result => { if (!result.ok && !S) showStarter(); } });
   };
 }
 function renderStarterInfo() {
@@ -473,7 +1625,7 @@ function renderStarterInfo() {
   $("#starter-info").innerHTML =
     `<strong>${l.stages[0].name}</strong> <span class="chip">${l.stages[0].title}</span>
      <p>${l.stages[0].desc}</p>
-     <p>❤️${l.base.hp} ⚔️${l.base.atk} 🛡️${l.base.def} 💨${l.base.spd} · Evolui: ${l.stages.map(x => x.name).join(" → ")}</p>`;
+     <p>${ico("icon_heart")} ${l.base.hp} · ⚔️${l.base.atk} 🛡️${l.base.def} 💨${l.base.spd} · Evolui: ${l.stages.map(x => x.name).join(" → ")}</p>`;
 }
 
 /* ---------- laço de animação ---------- */
@@ -492,35 +1644,69 @@ function frame(now) {
     drawHomeScene(sctx, sc.width, sc.height, t);
     const l = LINES.find(x => x.id === starterChoice);
     const size = Math.min(sc.width * 0.78, sc.height * 0.6);
-    drawMonster(sctx, sc.width / 2, sc.height * 0.74, size,
-      { kind: l.kind, colors: l.colors, stage: 0, t, mood: "happy", pose: "play" });
+    if (!drawSprite(sctx, angleKey(CHAR_BY_KIND[l.kind], "frente34") || OW_BY_KIND[l.kind], sc.width / 2, sc.height * 0.80, size * 0.92, { t, bob: size * 0.02, float: FLOAT_KINDS.has(l.kind), breathe: 1, lean: Math.sin(t * 1.8) * 0.02 }))
+      drawMonster(sctx, sc.width / 2, sc.height * 0.80, size,
+        { kind: l.kind, colors: l.colors, stage: 0, t, mood: "happy", pose: "play" });
   }
   if (S && !$("#game-screen").classList.contains("hidden")) {
-    // decaimento suave das necessidades (tempo real)
-    const mins = (Date.now() - lastDecay) / 60000;
-    if (mins >= 1) {
-      lastDecay = Date.now();
-      S.hunger = clamp(S.hunger - mins * 0.6);
-      S.happy = clamp(S.happy - mins * 0.4 - (S.poops > 0 || S.clean < 25 ? mins * 0.8 : 0));
-      S.energy = clamp(S.energy + mins * 0.5);
-      S.clean = clamp(S.clean - mins * (0.5 + S.poops * 0.7));
-      if (S.poops < 3 && S.hunger > 35 && Math.random() < mins * 0.05) S.poops++;
-      save(); render();
+    // Tick de 1s como intenção: só grava com mudança material (inteiro
+    // exibido, cocô, acordar). Sem mudança, rollback — nenhum estado
+    // sujo fora da transação e nenhuma revisão por rotina.
+    if (now - lastTick >= 1000) {
+      lastTick = now;
+      if (locksAvailable && !txBusy && !txQueue.length) {
+        transact("tick", () => {
+          const before = { hunger: Math.floor(S.hunger), happy: Math.floor(S.happy),
+            energy: Math.floor(S.energy), clean: Math.floor(S.clean),
+            bond: Math.floor(S.bond), hp: Math.ceil(S.hp), poops: S.poops,
+            sleeping: !!S.sleep };
+          const { woke } = applyElapsed(S, Date.now(), () => 1);
+          const material = woke || before.sleeping !== !!S.sleep ||
+            before.poops !== S.poops || before.hp !== Math.ceil(S.hp) ||
+            before.hunger !== Math.floor(S.hunger) || before.happy !== Math.floor(S.happy) ||
+            before.energy !== Math.floor(S.energy) || before.clean !== Math.floor(S.clean) ||
+            before.bond !== Math.floor(S.bond);
+          if (!material) return { rollback: true, reason: "tick-no-change", woke: false };
+          if (woke) sayPhrase("wake_full");
+          render();
+          return { woke };
+        }, { quiet: true, after: () => nudgeNeeds() });
+      } else nudgeNeeds();
     }
-    const m = performance.now() < moodUntil ? mood
+    const m = isSleeping(S) ? "sleep"
+      : performance.now() < moodUntil ? mood
       : S.hunger < 20 || S.happy < 20 || S.clean < 20 || S.poops >= 2 ? "sad"
       : S.energy < 15 ? "sleep" : "ok";
     const activePose = performance.now() < poseUntil ? pose : null;
     const hc = $("#home-canvas"), hctx = hc.getContext("2d");
     fitCanvas(hc);
     drawHomeScene(hctx, hc.width, hc.height, t);
-    const groundY = hc.height * 0.94;
+    const groundY = hc.height * 0.90;
     const monsterSize = Math.min(hc.width * 0.82, hc.height * 0.74);
     // cocôs espalhados no chão
-    const poopSpots = [[0.16, 0.965], [0.84, 0.955], [0.68, 0.985]];
+    const poopSpots = [[0.16, 0.915], [0.84, 0.905], [0.68, 0.93]];
     for (let i = 0; i < Math.min(S.poops, 3); i++)
       drawPoop(hctx, hc.width * poopSpots[i][0], hc.height * poopSpots[i][1], monsterSize * 0.34, t + i * 2);
-    drawMonster(hctx, hc.width / 2, groundY, monsterSize, { ...monsterArt(), t, mood: m, pose: activePose });
+    const homeChar = CHAR_BY_KIND[monsterArt().kind];
+    const moodPose = m === "happy" ? poseKey(homeChar, "feliz")
+      : m === "sad" ? poseKey(homeChar, "dor") : null;
+    const homeKey = moodPose?.startsWith("pose_") ? moodPose
+      : angleKey(homeChar, "frente34");
+    // Idle/ação no lar: respiração sempre; carinho e brincar pulam,
+    // comer acena, banho/limpar balançam, treinar avança, triste murcha.
+    const homeBounce = activePose === "pet" || activePose === "play" || m === "happy"
+      ? Math.abs(Math.sin(t * 6.5)) * monsterSize * 0.045 : 0;
+    const homeLean = activePose === "eat" ? Math.sin(t * 7) * 0.05
+      : activePose === "bath" || activePose === "clean" ? Math.sin(t * 5) * 0.07
+      : activePose === "train" ? 0.09 + Math.sin(t * 9) * 0.04
+      : m === "sad" ? 0.05 : m === "sleep" ? Math.sin(t * 1.2) * 0.025
+      : Math.sin(t * 1.8) * 0.018;
+    if (activePose === "evolve" || !drawSprite(hctx, homeKey || OW_BY_KIND[monsterArt().kind], hc.width / 2, groundY - homeBounce,
+        monsterSize * 0.94 * bgScale(S.stage) * (1 + S.stage * 0.18),
+        { t, bob: monsterSize * 0.015, float: FLOAT_KINDS.has(monsterArt().kind),
+          breathe: m === "sleep" ? 1.5 : 1, lean: homeLean,
+          glow: activePose === "pet" ? "#ff7a9c" : null }))
+      drawMonster(hctx, hc.width / 2, groundY, monsterSize, { ...monsterArt(), t, mood: m, pose: activePose });
     particles = particles.filter(p => p.life > 0);
     for (const p of particles) {
       p.x += p.vx * 0.016; p.y += p.vy * 0.016; p.vy -= 0.0012; p.life -= 0.012;
@@ -533,21 +1719,85 @@ function frame(now) {
 
     if (dungeon && player) {
       // interpolação suave do movimento
-      for (const e of [player, ...dungeon.enemies]) {
+      for (const e of [player]) {
         e.px += (e.x - e.px) * 0.22; e.py += (e.y - e.py) * 0.22;
       }
       const dc = $("#dungeon-canvas");
-      drawDungeon(dc.getContext("2d"), dungeon, player, monsterArt(),
-        dungeon.enemies.map(e => ({ kind: e.kind.kind, colors: e.kind.colors })), t);
+      drawDungeon(dc.getContext("2d"), dungeon, player, monsterArt(), [], t, facing);
     }
     if (inBattle && battle) {
       const bc = $("#battle-canvas"), bctx = bc.getContext("2d");
-      drawHomeScene(bctx, bc.width, bc.height, t);
-      battle.shakeMine *= 0.85; battle.shakeFoe *= 0.85;
-      drawMonster(bctx, 150 + Math.sin(t * 40) * 9 * battle.shakeMine, bc.height - 34, 150,
-        { ...monsterArt(), t, mood: "ok" });
-      drawMonster(bctx, bc.width - 150 + Math.sin(t * 40) * 9 * battle.shakeFoe, bc.height - 34, 150,
-        { kind: battle.kind, colors: battle.colors, stage: 0, t: t + 2, mood: "sad" });
+      drawArena(bctx, bc.width, bc.height);
+      battle.shakeMine *= 0.9; battle.shakeFoe *= 0.9;
+      const bh = Math.min(bc.height * 0.62, 230);
+      const ground = bc.height * 0.92;
+      // Batalha em 3/4 se encarando (nunca perfil completo): a vista
+      // frente34 olha para a direita — nosso lado sem espelhar, inimigo
+      // espelhado olhando para a esquerda. Pose de ataque/dor/especial
+      // quando existe; faltante usa o 3/4 com avanço/recuo/brilho.
+      const fxOf = side => {
+        const fx = activeBattleFx(side);
+        if (!fx) return { type: null, k: 0 };
+        const total = Math.max(1, fx.until - fx.started);
+        const p = Math.min(1, (performance.now() - fx.started) / total);
+        return { type: fx.type, k: Math.sin(p * Math.PI) }; // sobe e volta
+      };
+      const drawFighter = ({ char, fx, baseX, dir, flip, phase, float, fallbackKey }) => {
+        const pose = fx.type && fx.type !== "fuga" ? poseKey(char, fx.type) : null;
+        const key = pose?.startsWith("pose_") ? pose : angleKey(char, "frente34");
+        const lunge = fx.type === "ataque" ? dir * bh * 0.34 * fx.k
+          : fx.type === "especial" ? dir * bh * 0.46 * fx.k
+          : fx.type === "dor" ? -dir * bh * 0.16 * fx.k
+          : fx.type === "fuga" ? -dir * bh * 0.5 * fx.k : 0;
+        const lift = fx.type === "feliz" ? Math.abs(Math.sin(t * 7)) * bh * 0.07
+          : fx.type === "especial" ? bh * 0.08 * fx.k : 0;
+        const lean = dir * (fx.type === "ataque" ? 0.16 * fx.k
+          : fx.type === "especial" ? 0.2 * fx.k
+          : fx.type === "dor" ? -0.13 * fx.k
+          : 0.025 + Math.sin(t * 2 + phase) * 0.015);
+        const scale = fx.type === "especial" ? 1 + 0.14 * fx.k : 1;
+        const hurt = fx.type === "dor" && !pose?.startsWith("pose_") ? Math.max(0.35, fx.k) : 0;
+        const glow = fx.type === "especial" ? "#f5c451"
+          : fx.type === "feliz" ? "#5fd68a" : null;
+        const x = baseX + lunge +
+          (fx.type === "dor" ? Math.sin(t * 42) * 7 * fx.k : 0);
+        return drawSprite(bctx, key || fallbackKey, x, ground - lift, bh * scale,
+          { flip, t: t + phase, bob: bh * 0.018, float, hurt,
+            breathe: fx.type ? 0.35 : 1, lean, glow });
+      };
+      const mineFx = fxOf("mine"), foeFx = fxOf("foe");
+      const mineChar = CHAR_BY_KIND[monsterArt().kind];
+      if (!drawFighter({ char: mineChar, fx: mineFx, baseX: bc.width * 0.24,
+          dir: 1, flip: false, phase: 0, float: FLOAT_KINDS.has(monsterArt().kind),
+          fallbackKey: OW_BY_KIND[monsterArt().kind] }))
+        drawMonster(bctx, bc.width * 0.24, ground, bh, { ...monsterArt(), t, mood: "ok" });
+      const foeChar = CHAR_BY_ENEMY[battle.enemyId];
+      if (!drawFighter({ char: foeChar, fx: foeFx, baseX: bc.width * 0.76,
+          dir: -1, flip: true, phase: 2, float: FLOAT_ENEMIES.has(battle.enemyId),
+          fallbackKey: OW_BY_ENEMY[battle.enemyId] })) {
+        if (!drawSprite(bctx, OW_BY_ENEMY[battle.enemyId], bc.width * 0.76, ground, bh,
+            { flip: true, t: t + 2, bob: bh * 0.015, float: FLOAT_ENEMIES.has(battle.enemyId), breathe: 1 })) {
+          bctx.save(); bctx.translate(bc.width * 0.76, 0); bctx.scale(-1, 1); bctx.translate(-bc.width * 0.76, 0);
+          drawMonster(bctx, bc.width * 0.76, ground, bh,
+            { kind: battle.kind, colors: battle.colors, stage: 0, t: t + 2, mood: "sad" });
+          bctx.restore();
+        }
+      }
+      // impacto no alvo: estrela de corte enquanto a dor está ativa
+      for (const [fx, x] of [[foeFx, bc.width * 0.76], [mineFx, bc.width * 0.24]]) {
+        if (fx.type !== "dor" || fx.k <= 0.05) continue;
+        bctx.save();
+        bctx.globalAlpha = 0.85 * fx.k;
+        bctx.strokeStyle = "#ffe9a3"; bctx.lineWidth = 5; bctx.lineCap = "round";
+        const cy = ground - bh * 0.55, r = bh * (0.16 + 0.14 * fx.k);
+        for (const a of [0.6, 2.2, 3.8, 5.4]) {
+          bctx.beginPath();
+          bctx.moveTo(x + Math.cos(a) * r * 0.35, cy + Math.sin(a) * r * 0.35);
+          bctx.lineTo(x + Math.cos(a) * r, cy + Math.sin(a) * r);
+          bctx.stroke();
+        }
+        bctx.restore();
+      }
       bctx.fillStyle = "#fff"; bctx.font = "700 26px system-ui"; bctx.textAlign = "center";
       bctx.fillText("VS", bc.width / 2, bc.height / 2);
       bctx.textAlign = "left";
@@ -556,18 +1806,108 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+
+
+/* Efeitos de UI de uma intenção só aparecem depois do commit confirmado;
+   em rollback são descartados junto com a mutação. */
+const toast = (...a) => uiEffect(() => toastNow(...a));
+const say = (...a) => uiEffect(() => sayNow(...a));
+const burst = (...a) => uiEffect(() => burstNow(...a));
+const setMood = (...a) => uiEffect(() => setMoodNow(...a));
+const setPose = (...a) => uiEffect(() => setPoseNow(...a));
+const renderLog = (...a) => uiEffect(() => renderLogNow(...a));
+const render = (...a) => uiEffect(() => renderNow(...a));
+const renderBattle = (...a) => uiEffect(() => renderBattleNow(...a));
+const switchTab = (...a) => uiEffect(() => switchTabNow(...a));
+const applyTab = (...a) => uiEffect(() => applyTabNow(...a));
+const showGame = (...a) => uiEffect(() => showGameNow(...a));
+const updateHud = (...a) => uiEffect(() => updateHudNow(...a));
+const updateDungeonButton = (...a) => uiEffect(() => updateDungeonButtonNow(...a));
+const playDungeonTransition = (...a) => uiEffect(() => playDungeonTransitionNow(...a));
+
+/* Reset/wipe: marcador persistente de apagamento (tombstone) com
+   geração nova, gravado sob o mesmo lock — nunca removeItem(). Outras
+   abas reconhecem a geração e nenhuma ressuscita o save anterior;
+   novo personagem só nasce reconhecendo o tombstone. */
+function resetSave() {
+  return transact("reset", () => {
+    const tombstone = {
+      _deleted: true,
+      _generation: knownGeneration + 1,
+      _rev: lastRev + 1,
+      _instance: INSTANCE_ID,
+      _savedAt: Date.now(),
+    };
+    return { tombstone };
+  }, { kind: "reset", after: result => {
+    if (result.ok) {
+      $("#battle-modal").classList.add("hidden");
+      $("#dungeon-log").innerHTML = ""; $("#battle-log").innerHTML = "";
+      $("#coins").textContent = "0";
+      showStarter();
+    } else if (!result.adopted) {
+      toast("Não foi possível apagar o progresso. Tente de novo.");
+      render();
+    }
+  } });
+}
+
 /* ---------- eventos ---------- */
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
 document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goto)));
 document.querySelectorAll("[data-action]").forEach(b =>
-  b.addEventListener("click", () => { care[b.dataset.action](); save(); render(); }));
-$("#evolve-btn").addEventListener("click", evolve);
-$("#enter-dungeon").addEventListener("click", () => { enterDungeon(); render(); });
-$("#leave-dungeon").addEventListener("click", () => leaveDungeon("Vocês voltaram ao lar."));
-document.querySelectorAll("[data-dir]").forEach(b => b.addEventListener("click", () => {
+  b.addEventListener("click", () => {
+    const action = b.dataset.action;
+    if (action === "train") { // abrir o minigame não altera o save
+      if (!locksAvailable) { showLocksWarning(); toast("Este navegador não suporta Web Locks: o jogo está em modo somente leitura e nada será salvo."); return; }
+      care.train();
+      return;
+    }
+    transact(`care-${action}`, () => { care[action](); render(); });
+  }));
+$("#evolve-btn").addEventListener("click", () => evolve());
+$("#evolve-overlay").addEventListener("click", hideEvolution);
+$("#encounter-transition").addEventListener("click", hideEncounterTransition);
+$("#home-canvas").addEventListener("pointerdown", e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  // só no bichinho (centro do palco), não no fundo inteiro
+  if (((x - 0.5) / 0.36) ** 2 + ((y - 0.62) / 0.36) ** 2 <= 1) petMonster(x, y);
+});
+$("#home-canvas").addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); petMonster(); }
+});
+$("#enter-dungeon").addEventListener("click", () => enterDungeon());
+/* Controle moderno: segurar a seta anda sem parar (toque = 1 passo,
+   segurar = repete apos uma pausa curta). Soltar/sair/cancelar para;
+   batalha, portal ou bloqueio tambem param a repeticao. */
+let holdTimer = null, holdDelay = null;
+function stopHold() {
+  if (holdTimer) clearInterval(holdTimer);
+  if (holdDelay) clearTimeout(holdDelay);
+  holdTimer = holdDelay = null;
+}
+document.querySelectorAll("[data-dir]").forEach(b => {
   const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[b.dataset.dir];
-  move(d[0], d[1]);
-}));
+  b.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    stopHold();
+    move(d[0], d[1]);
+    holdDelay = setTimeout(() => {
+      holdTimer = setInterval(() => {
+        if (!dungeon || inBattle || persistBlocked || S?.encounter?.pending || S?.battleRun) { stopHold(); return; }
+        move(d[0], d[1]);
+      }, 175);
+    }, 300);
+  });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel", "lostpointercapture"])
+    b.addEventListener(ev, stopHold);
+  b.addEventListener("contextmenu", e => e.preventDefault());
+  // Teclado (Enter/Espaco no botao focado) continua andando 1 passo.
+  b.addEventListener("click", e => { if (!e || e.detail === 0) move(d[0], d[1]); });
+});
+window.addEventListener("blur", stopHold);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopHold(); });
 document.addEventListener("keydown", e => {
   if (!dungeon || $("#tab-dungeon").classList.contains("hidden")) return;
   const map = { ArrowUp: [0,-1], w: [0,-1], ArrowDown: [0,1], s: [0,1],
@@ -586,15 +1926,57 @@ $("#story-teaser").addEventListener("click", () => {
 });
 $("#reset-btn").addEventListener("click", () => {
   if (!confirm("Recomeçar do zero? Seu monstro, moedas e progresso serão apagados deste aparelho.")) return;
-  localStorage.removeItem(SAVE_KEY); S = null; dungeon = null; player = null;
-  $("#coins").textContent = "0"; showStarter();
+  resetSave();
+});
+
+/* ícones estáticos do HTML: <span data-icon="icon_coin"> vira a imagem da artista */
+document.querySelectorAll("[data-icon]").forEach(el => {
+  const u = iconUri(el.dataset.icon);
+  if (u) el.innerHTML = `<img class="ico-img ${el.dataset.iconCls || ""}" src="${u}" alt="" aria-hidden="true">`;
 });
 
 /* ---------- início ---------- */
+showLocksWarning();
 S = load();
-if (S) showGame(); else showStarter();
+if (S) {
+  const restored = restoreDungeonRun(S.dungeonRun);
+  if (restored) {
+    dungeon = restored.dungeon; player = restored.player;
+    enemyArts = [];
+  }
+  showGame(false);
+  renderLogs();
+  // Checkpoint de inicialização: confirma dentro do lock o tempo offline
+  // aplicado na carga e limpa battleRun inválido, sem escrita fora de
+  // transação. Só depois retoma batalha/pendente.
+  transact("init", () => {
+    if (S.battleRun && !(dungeon && restoreBattle(S.battleRun, dungeon)))
+      S.battleRun = null;
+    render();
+    return { init: true };
+  }, { quiet: true, after: () => {
+    if (!S) return;
+    const savedBattle = dungeon ? restoreBattle(S.battleRun, dungeon) : null;
+    if (savedBattle) {
+      switchTab("dungeon");
+      startBattle(savedBattle.foe, savedBattle);
+    } else recoverPendingEncounter();
+  } });
+} else showStarter();
 requestAnimationFrame(frame);
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js?v=38", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
 }
+
+/* pagehide/visibilitychange NÃO escrevem: nenhuma mutação é reconhecida
+   na UI antes do commit e não existe estado sujo fora de uma transação.
+   Se a aba fecha no meio de uma transação, a ação não reconhecida
+   simplesmente não aconteceu (o navegador libera o lock, sem lock
+   órfão); depois do setItem, o estado gravado é íntegro. Checkpoint ao
+   ocultar só existiria com estado sujo — por desenho, não há. */
+window.addEventListener("pageshow", syncFromStorage);
+window.addEventListener("storage", e => { if (e.key === SAVE_KEY) syncFromStorage(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncFromStorage();
+});
