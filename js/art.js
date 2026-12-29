@@ -1,3 +1,6 @@
+import { SPRITES as BASE_SPRITES } from "./sprites.js?v=38";
+import { DRIVE_SPRITES } from "./sprites-drive.js?v=38";
+const SPRITES = { ...BASE_SPRITES, ...DRIVE_SPRITES };
 // Arte procedural em canvas — sprites desenhados por código, designs originais.
 // drawMonster(ctx, x, y, size, {kind, colors, stage, t, mood})
 // x,y = centro da base (pés). size = altura aproximada. t = tempo p/ animação.
@@ -253,6 +256,13 @@ export function drawMonster(ctx, x, y, size, m) {
 }
 
 export function drawHomeScene(ctx, w, h, t) {
+  const bg = spriteImg("home_bg");
+  if (bg) { // fundo da artista: casinha, cidade estrelada e lua; quintal embaixo
+    const sc = Math.max(w / bg.naturalWidth, h / bg.naturalHeight);
+    const dw = bg.naturalWidth * sc, dh = bg.naturalHeight * sc;
+    ctx.drawImage(bg, (w - dw) / 2, h - dh, dw, dh);
+    return;
+  }
   // cena desenhada num palco de referência e esticada para a tela real
   ctx.save();
   ctx.scale(w / 640, h / 480);
@@ -319,4 +329,122 @@ export function drawPoop(ctx, x, y, size, t = 0) {
     const a = t * 5 + i * 2.1;
     ellipse(ctx, x + Math.cos(a) * 24 * s, y - 26 * s + Math.sin(a * 1.7) * 7 * s, 2.4 * s, 2.4 * s, "#2b2350");
   }
+}
+
+/* ---------- sprites embutidos (folhas da outra IA) ---------- */
+const imgCache = {};
+function spriteImg(key) {
+  if (!SPRITES[key]) return null;
+  if (!imgCache[key]) { const im = new Image(); im.src = SPRITES[key]; imgCache[key] = im; }
+  const im = imgCache[key];
+  return im.complete && im.naturalWidth ? im : null;
+}
+// câmera dinâmica: criatura maior, fundo "menor" (sprite não bate no balão/VS)
+export function bgScale(stage = 0) { return [1.0, 0.85, 0.7][stage] ?? 0.55; }
+// desenha sprite ancorado nos pés (x,y), altura h; flip espelha; sombra elipse do canvas
+// Regra de flutuação: só sobrenatural ou voando de asas abertas flutua
+// (imp, olho, sombra, lanterna). Quem tem patas/pernas fica apoiado no chão.
+export const FLOAT_KINDS = new Set(["imp", "eye", "blob"]);
+export const FLOAT_ENEMIES = new Set(["olhudo", "sombriza", "gargulino"]);
+export function iconUri(key) { return SPRITES[key] || null; }
+export function drawSprite(ctx, key, x, y, h, { flip = false, t = 0, bob = 0, shadow = true, float = false, hurt = 0, breathe = 0, lean = 0, glow = null } = {}) {
+  const im = spriteImg(key);
+  if (!im) return false;
+  const w = h * im.naturalWidth / im.naturalHeight;
+  const lift = float ? h * 0.07 + Math.sin(t * 3) * bob : 0;
+  const by = y - lift;
+  ctx.save();
+  if (shadow) ellipse(ctx, x, y + 2, w * (float ? 0.24 : 0.34), Math.max(3, h * 0.045),
+    `rgba(0,0,0,${float ? 0.25 : 0.42})`);
+  ctx.imageSmoothingEnabled = false; // pixel nítido
+  // Respiração (idle vivo) e inclinação ancoradas nos pés: o sprite
+  // nunca desliza do chão ao balançar, atacar ou receber carinho.
+  if (breathe || lean) {
+    const s = Math.sin(t * 2.4);
+    ctx.translate(x, by);
+    if (lean) ctx.rotate(lean);
+    if (breathe) ctx.scale(1 - s * 0.011 * breathe, 1 + s * 0.017 * breathe);
+    ctx.translate(-x, -by);
+  }
+  if (flip) { ctx.translate(x, 0); ctx.scale(-1, 1); ctx.translate(-x, 0); }
+  if (glow && !(hurt > 0)) {
+    try { ctx.filter = `brightness(1.18) drop-shadow(0 0 ${Math.max(6, h * 0.09)}px ${glow})`; } catch {}
+  }
+  // Fallback de dor (pose "dor" faltante, ex.: olho): tremida forte,
+  // achatamento e flash vermelho — nunca fica parado apanhando.
+  if (hurt > 0) {
+    const k = Math.min(1, hurt);
+    ctx.translate(x + Math.sin(t * 55) * h * 0.05 * k, by);
+    ctx.scale(1 + 0.13 * k, 1 - 0.16 * k);
+    ctx.translate(-x, -by);
+    try { ctx.filter = `brightness(${1 + 0.7 * k}) sepia(${0.85 * k}) hue-rotate(${-48 * k}deg) saturate(${1 + 2.2 * k})`; } catch {}
+  }
+  ctx.drawImage(im, x - w / 2, by - h, w, h);
+  ctx.restore();
+  return true;
+}
+export function drawArena(ctx, w, h) {
+  const im = spriteImg("arena");
+  if (!im) { drawHomeScene(ctx, w, h, 0); return; }
+  // cover 16:9, chão no terço inferior
+  const s = Math.max(w / im.naturalWidth, h / im.naturalHeight);
+  const dw = im.naturalWidth * s, dh = im.naturalHeight * s;
+  ctx.drawImage(im, (w - dw) / 2, h - dh, dw, dh);
+}
+export const OW_BY_KIND = { imp: "ow_imp", fox: "ow_fox", doll: "ow_doll", eye: "ow_eye", blob: "ow_sombra" };
+export const OW_BY_ENEMY = { sombriza: "ow_sombra", olhudo: "ow_vigilia", costurinha: "ow_costurinha", gargulino: "ow_sombra", raposombra: "ow_fox" };
+/* Artes do Drive 2026-12-29: poses (feliz/dor/ataque/especial) de bau,
+   boneca_pano, demonio_sombra e lanterna; angulos 2.5D dos 8 personagens.
+   Mapeamento provisorio personagem->kind/inimigo (nomes do jogo intactos);
+   lanterna ainda sem entidade propria: entra na galeria
+   de teste e aguardam design. Pose faltante cai para o angulo de frente. */
+export const CHAR_BY_KIND = { imp: "capuz_chifres", fox: "cachorro_fogo", doll: "boneca_capuz", eye: "olho", blob: "demonio_sombra" };
+export const CHAR_BY_ENEMY = { sombriza: "demonio_sombra", olhudo: "olho", costurinha: "boneca_pano", gargulino: "capuz_chifres", raposombra: "cachorro_fogo" };
+export const DRIVE_CHARS = ["bau", "boneca_pano", "boneca_capuz", "cachorro_fogo", "capuz_chifres", "demonio_sombra", "lanterna", "olho"];
+export function poseKey(char, pose) {
+  if (!char) return null;
+  const k = `pose_${char}_${pose}`;
+  return SPRITES[k] ? k : `ang_${char}_frente`;
+}
+export function angleKey(char, view) { return char ? `ang_${char}_${view}` : null; }
+export const BT_BY_ENEMY = {
+  costurinha: ["bt_costurinha_idle", "bt_costurinha_action"],
+  sombriza: ["bt_sombra_idle", "bt_sombra_action"],
+  gargulino: ["bt_sombra_idle", "bt_sombra_action"],
+  olhudo: ["bt_vigilia_idle", "bt_vigilia_action"],
+  raposombra: ["ow_fox", "ow_fox"],
+};
+
+/* ---------- tiles da masmorra (texturas da IA de arte) ---------- */
+export function tileImg(key) { return spriteImg(key); }
+// textura recortada com deslocamento por seed (evita repetição idêntica)
+export function drawTexture(ctx, key, x, y, w, h, seed = 0) {
+  const im = spriteImg(key);
+  if (!im) return false;
+  const sw = im.naturalWidth * 0.55, sh = im.naturalHeight * 0.55;
+  const sx = ((seed * 37) % 40) / 100 * im.naturalWidth;
+  const sy = ((seed * 53) % 40) / 100 * im.naturalHeight;
+  ctx.save(); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(im, sx, sy, sw, sh, x, y, w, h);
+  ctx.restore();
+  return true;
+}
+const patternCache = {};
+// padrão repetível sem emenda: imagem espelhada 2x2
+export function floorPattern(ctx, key, period) {
+  const im = spriteImg(key);
+  if (!im) return null;
+  const p = Math.max(24, Math.round(period));
+  const ck = key + "@" + p;
+  if (patternCache[ck]) return patternCache[ck];
+  const c = document.createElement("canvas");
+  c.width = c.height = p * 2;
+  const g = c.getContext("2d");
+  for (const [dx, dy, fx, fy] of [[0,0,1,1],[p,0,-1,1],[0,p,1,-1],[p,p,-1,-1]]) {
+    g.save(); g.translate(dx + (fx < 0 ? p : 0), dy + (fy < 0 ? p : 0)); g.scale(fx, fy);
+    g.drawImage(im, 0, 0, p, p); g.restore();
+  }
+  const pat = ctx.createPattern(c, "repeat");
+  patternCache[ck] = pat;
+  return pat;
 }

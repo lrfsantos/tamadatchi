@@ -1,9 +1,14 @@
-// Service worker — cache do jogo para instalar e jogar offline.
-const CACHE = "umbra-pals-v2";
+// Service worker do jogo principal — namespace isolado do teste e de outros projetos. Rede-primeiro
+// para código (nunca servir app.js velho com correção nova no servidor);
+// cache só como reserva offline.
+const CACHE_PREFIX = "umbra-pals-";
+const TEST_CACHE_PREFIX = "umbra-pals-test-";
+const CACHE = "umbra-pals-v38";
 const ASSETS = [
-  ".", "index.html", "style.css", "manifest.webmanifest",
+  ".", "index.html", "style.css?v=38", "manifest.webmanifest",
   "icon.svg",
-  "js/app.js", "js/data.js", "js/art.js", "js/dungeon.js",
+  "js/app.js?v=38", "js/data.js?v=38", "js/art.js?v=38", "js/sprites.js?v=38", "js/sprites-drive.js?v=38",
+  "js/dungeon.js?v=38", "js/rules.js?v=38",
 ];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -11,19 +16,30 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys
+        .filter(k => k.startsWith(CACHE_PREFIX) && !k.startsWith(TEST_CACHE_PREFIX) && k !== CACHE)
+        .map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
+  const url = new URL(e.request.url);
+  const code = e.request.mode === "navigate" || /\.(?:html|js|css|webmanifest)$/.test(url.pathname);
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(hit =>
-      hit || fetch(e.request).then(res => {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, copy));
-        return res;
-      }).catch(() => caches.match("index.html"))
-    )
+    caches.open(CACHE).then(async cache => {
+      if (code) {
+        try {
+          const res = await fetch(e.request, { cache: "no-store" });
+          cache.put(e.request, res.clone());
+          return res;
+        } catch { return (await cache.match(e.request, { ignoreSearch: true })) || cache.match("index.html"); }
+      }
+      const hit = await cache.match(e.request, { ignoreSearch: true });
+      if (hit) return hit;
+      const res = await fetch(e.request);
+      cache.put(e.request, res.clone());
+      return res;
+    })
   );
 });

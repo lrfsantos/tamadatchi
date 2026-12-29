@@ -1,5 +1,5 @@
 // Masmorra procedural + renderização 2.5D (paredes com altura, sombras, profundidade).
-import { drawMonster } from "./art.js";
+import { drawMonster, drawSprite, drawTexture, floorPattern, tileImg, OW_BY_KIND, FLOAT_KINDS, CHAR_BY_KIND, angleKey } from "./art.js?v=38";
 
 export const TILE = { WALL: 1, FLOOR: 0 };
 
@@ -38,12 +38,10 @@ export function generateDungeon(floor, rng = Math.random) {
         !(x === exit.x && y === exit.y)) freeTiles.push({ x, y });
   }
   const pick = () => freeTiles.splice(Math.floor(rng() * freeTiles.length), 1)[0];
-  const enemyCount = Math.min(4 + floor, 9);
+  // Fase 1A: sem inimigos visíveis no mapa — encontros são aleatórios e
+  // invisíveis (pressão em js/rules.js). O campo fica vazio por
+  // compatibilidade com saves/serialização existentes.
   const enemies = [];
-  for (let i = 0; i < enemyCount && freeTiles.length; i++) {
-    const p = pick();
-    enemies.push({ x: p.x, y: p.y, px: p.x, py: p.y, seed: rng() * 10, alive: true });
-  }
   const chests = [];
   for (let i = 0; i < 3 && freeTiles.length; i++) {
     const p = pick();
@@ -57,21 +55,34 @@ export function isWalkable(d, x, y) {
 }
 
 // Render 2.5D: chão em perspectiva leve, paredes extrudadas, entidades ordenadas por y.
-export function drawDungeon(ctx, d, player, monsterArt, enemyArts, t) {
+export function drawDungeon(ctx, d, player, monsterArt, enemyArts, t, facing = "frente") {
   const w = ctx.canvas.width, h = ctx.canvas.height;
   ctx.fillStyle = "#0d0b1a"; ctx.fillRect(0, 0, w, h);
   const tw = w / d.W, th = (h - 26) / d.H; // th menor que tw = achatamento 2.5D
   const wallH = th * 0.95;
   const X = x => x * tw, Y = y => 26 + y * th;
 
-  // chão
+  // chão: textura de lajotas repetível (fallback procedural)
+  const pat = floorPattern(ctx, "tile_floor_light", tw * 2.2);
+  if (pat) {
+    ctx.save(); ctx.beginPath();
+    for (let y = 0; y < d.H; y++) for (let x = 0; x < d.W; x++)
+      if (d.grid[y][x] === TILE.FLOOR) ctx.rect(X(x), Y(y), tw + 1, th + 1);
+    ctx.clip(); ctx.fillStyle = pat; ctx.fillRect(0, 0, w, h); ctx.restore();
+  }
   for (let y = 0; y < d.H; y++) for (let x = 0; x < d.W; x++) {
     if (d.grid[y][x] !== TILE.FLOOR) continue;
-    ctx.fillStyle = (x + y) % 2 ? "#2a2450" : "#251f47";
-    ctx.fillRect(X(x), Y(y), tw + 1, th + 1);
-    ctx.fillStyle = "rgba(255,255,255,.045)";
-    ctx.fillRect(X(x), Y(y), tw + 1, 2);
+    if (!pat) { ctx.fillStyle = (x + y) % 2 ? "#4a4478" : "#403a6b"; ctx.fillRect(X(x), Y(y), tw + 1, th + 1); }
+    // variação escura em alguns tiles (determinística)
+    if ((x * 31 + y * 17) % 7 === 0) {
+      ctx.save(); ctx.globalAlpha = 0.5;
+      drawTexture(ctx, "tile_floor_dark", X(x), Y(y), tw + 1, th + 1, x * 3 + y);
+      ctx.restore();
+    }
+    ctx.strokeStyle = "rgba(20,16,44,.45)"; ctx.lineWidth = 1; ctx.strokeRect(X(x)+.5, Y(y)+.5, tw, th);
   }
+  // escada de subida no início (entrada do andar)
+  drawTexture(ctx, "tile_stairs_up", X(d.start.x) - tw * 0.12, Y(d.start.y) - th * 0.55, tw * 1.24, th * 1.6, 5);
   // portal de saída
   {
     const cx = X(d.exit.x) + tw / 2, cy = Y(d.exit.y) + th / 2;
@@ -81,28 +92,89 @@ export function drawDungeon(ctx, d, player, monsterArt, enemyArts, t) {
     ctx.fillStyle = "#3fd0c9";
     ctx.beginPath(); ctx.ellipse(cx, cy, tw * 0.62, th * 0.72, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = "#3fd0c9"; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.ellipse(cx, cy - wallH * 0.32, tw * 0.34, wallH * 0.52, 0, 0, Math.PI * 2); ctx.stroke();
+    // escada descendo sob o portal + imagem do portal girando devagar
+    drawTexture(ctx, "tile_stairs_down", X(d.exit.x) - tw * 0.15, Y(d.exit.y) - th * 0.4, tw * 1.3, th * 1.45, 9);
+    const pim = tileImg("tile_portal");
+    if (pim) {
+      const r = tw * 0.52 * pulse;
+      ctx.save();
+      ctx.beginPath(); ctx.ellipse(cx, cy - wallH * 0.3, r, r * 1.15, 0, 0, Math.PI * 2); ctx.clip();
+      ctx.translate(cx, cy - wallH * 0.3); ctx.rotate(t * 0.35);
+      ctx.drawImage(pim, -r * 1.25, -r * 1.25, r * 2.5, r * 2.5);
+      ctx.restore();
+      ctx.strokeStyle = "rgba(120,220,255,.85)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(cx, cy - wallH * 0.3, r, r * 1.15, 0, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.strokeStyle = "#3fd0c9"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(cx, cy - wallH * 0.32, tw * 0.34, wallH * 0.52, 0, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.fillStyle = "#bff5f1"; ctx.font = `700 ${Math.max(11, th * 0.42)}px system-ui`;
     ctx.textAlign = "center"; ctx.fillText("portal", cx, Y(d.exit.y) - 4);
     ctx.textAlign = "left";
   }
-  // baús
+  // baús de ITEM: baú clássico de madeira (sem olhos/dentes/pernas —
+  // esse é o baú MONSTRO, personagem próprio, nunca usado aqui).
+  // Fechado: brilho e cadeado dourado. Abrindo: tampa gira e sai luz.
+  // Aberto: tampa aberta, interior escuro e apagado, sem brilho —
+  // claramente não interagível mais.
   for (const ch of d.chests) {
-    const cx = X(ch.x) + tw / 2, cy = Y(ch.y) + th * 0.72;
-    ctx.fillStyle = "rgba(0,0,0,.4)";
-    ctx.beginPath(); ctx.ellipse(cx, cy + 3, tw * 0.34, th * 0.16, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = ch.opened ? "#5a4a35" : "#8a5a2b";
-    ctx.fillRect(cx - tw * 0.3, cy - th * 0.42, tw * 0.6, th * 0.44);
-    ctx.fillStyle = ch.opened ? "#6e5a40" : "#a8743a";
-    ctx.fillRect(cx - tw * 0.3, cy - th * 0.62, tw * 0.6, th * 0.24);
-    if (!ch.opened) {
-      ctx.fillStyle = "#f5c451";
-      ctx.fillRect(cx - 3, cy - th * 0.46, 6, th * 0.3);
-      ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 4 + ch.x);
-      ctx.fillText("✦", cx + tw * 0.22, cy - th * 0.66);
+    const cx = X(ch.x) + tw / 2, base = Y(ch.y) + th * 0.92;
+    const bw = tw * 0.78, bh2 = th * 0.62;
+    const openP = !ch.opened ? 0
+      : ch.openedAt ? Math.min(1, (Date.now() - ch.openedAt) / 650) : 1;
+    const ease = 1 - (1 - openP) ** 3;
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    ctx.beginPath(); ctx.ellipse(cx, base + 2, bw * 0.52, th * 0.14, 0, 0, Math.PI * 2); ctx.fill();
+    if (openP > 0 && openP < 1) { // clarão da abertura
+      ctx.globalAlpha = 0.55 * Math.sin(openP * Math.PI);
+      ctx.fillStyle = "#ffe9a3";
+      ctx.beginPath(); ctx.ellipse(cx, base - bh2, bw * (0.4 + openP * 0.7), th * (0.3 + openP * 0.6), 0, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
     }
+    // corpo
+    ctx.fillStyle = ch.opened ? "#4c3a26" : "#7a4a21";
+    ctx.fillRect(cx - bw / 2, base - bh2 * 0.62, bw, bh2 * 0.62);
+    ctx.fillStyle = ch.opened ? "#5d4830" : "#96602c";
+    ctx.fillRect(cx - bw / 2, base - bh2 * 0.62, bw, bh2 * 0.16);
+    ctx.strokeStyle = "rgba(30,18,8,.8)"; ctx.lineWidth = 2;
+    ctx.strokeRect(cx - bw / 2, base - bh2 * 0.62, bw, bh2 * 0.62);
+    // cintas de metal
+    ctx.fillStyle = ch.opened ? "#6b6f7a" : "#9aa3b5";
+    ctx.fillRect(cx - bw * 0.34, base - bh2 * 0.62, bw * 0.09, bh2 * 0.62);
+    ctx.fillRect(cx + bw * 0.25, base - bh2 * 0.62, bw * 0.09, bh2 * 0.62);
+    // interior escuro quando aberto
+    if (openP > 0.05) {
+      ctx.fillStyle = "#17100a";
+      ctx.fillRect(cx - bw / 2 + 3, base - bh2 * 0.62, bw - 6, bh2 * 0.2 * ease);
+    }
+    // tampa: gira para trás conforme openP
+    ctx.save();
+    ctx.translate(cx - bw / 2, base - bh2 * 0.62);
+    ctx.rotate(-ease * 1.85);
+    ctx.fillStyle = ch.opened ? "#5d4830" : "#a8743a";
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(0, -bh2 * 0.3);
+    ctx.quadraticCurveTo(bw / 2, -bh2 * 0.52, bw, -bh2 * 0.3);
+    ctx.lineTo(bw, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(30,18,8,.8)"; ctx.stroke();
+    ctx.fillStyle = ch.opened ? "#6b6f7a" : "#9aa3b5";
+    ctx.fillRect(bw * 0.16, -bh2 * 0.42, bw * 0.09, bh2 * 0.42);
+    ctx.fillRect(bw * 0.75, -bh2 * 0.42, bw * 0.09, bh2 * 0.42);
+    ctx.restore();
+    if (!ch.opened) {
+      // cadeado dourado + brilho: sinal de interagível
+      ctx.fillStyle = "#f5c451";
+      ctx.fillRect(cx - bw * 0.09, base - bh2 * 0.72, bw * 0.18, bh2 * 0.3);
+      ctx.fillStyle = "#8a5a00";
+      ctx.beginPath(); ctx.arc(cx, base - bh2 * 0.58, bw * 0.045, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(t * 3 + ch.x));
+      ctx.fillStyle = "#ffe9a3"; ctx.font = `${Math.max(12, th * 0.5)}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.fillText("✦", cx + bw * 0.42, base - bh2 * 1.02 + Math.sin(t * 4 + ch.x) * 2);
+      ctx.textAlign = "left"; ctx.globalAlpha = 1;
+    }
+    ctx.restore();
   }
 
   // entidades + paredes ordenadas por linha (profundidade)
@@ -111,34 +183,57 @@ export function drawDungeon(ctx, d, player, monsterArt, enemyArts, t) {
       if (d.grid[y][x] !== TILE.WALL) continue;
       const front = y + 1 < d.H && d.grid[y + 1][x] === TILE.FLOOR;
       const px = X(x), py = Y(y);
-      ctx.fillStyle = "#17142c"; ctx.fillRect(px, py, tw + 1, th + 1);
+      ctx.fillStyle = "#07060f"; ctx.fillRect(px, py, tw + 1, th + 1);
       if (front) {
-        ctx.fillStyle = "#3a2f73"; ctx.fillRect(px, py + th - wallH, tw + 1, wallH); // face
-        ctx.fillStyle = "#4a3d8f"; ctx.fillRect(px, py + th - wallH, tw + 1, 5);      // topo
-        ctx.fillStyle = "rgba(0,0,0,.28)";
-        ctx.fillRect(px, py + th - wallH * 0.45, tw + 1, 2);
-        ctx.fillRect(px + ((x * 7) % 3) * tw / 3, py + th - wallH, 2, wallH);
+        const sideOpen = (x > 0 && d.grid[y][x - 1] === TILE.FLOOR) || (x + 1 < d.W && d.grid[y][x + 1] === TILE.FLOOR);
+        // face: tijolo (canto 2.5D nas quinas), topo claro de pedra
+        if (!drawTexture(ctx, sideOpen ? "tile_wall_corner" : "tile_wall_brick", px, py + th - wallH, tw + 1, wallH, x * 5 + y * 11)) {
+          ctx.fillStyle = "#14102a"; ctx.fillRect(px, py + th - wallH, tw + 1, wallH);
+        }
+        ctx.fillStyle = "rgba(8,6,20,.18)"; ctx.fillRect(px, py + th - wallH, tw + 1, wallH);
+        if (!drawTexture(ctx, "tile_floor_light", px, py + th - wallH, tw + 1, Math.max(4, th * 0.16), x + y)) {
+          ctx.fillStyle = "#8f7fe8"; ctx.fillRect(px, py + th - wallH, tw + 1, 4);
+        }
+        ctx.fillStyle = "rgba(220,210,255,.55)"; ctx.fillRect(px, py + th - wallH, tw + 1, 2); // borda do topo
+        // porta/arco decorativa rara em parede frontal contínua
+        if ((x * 13 + y * 29) % 23 === 0 && x > 0 && x + 1 < d.W &&
+            d.grid[y][x - 1] === TILE.WALL && d.grid[y][x + 1] === TILE.WALL)
+          drawTexture(ctx, "tile_door", px - tw * 0.1, py + th - wallH - th * 0.5, tw * 1.2, wallH + th * 0.5, 3);
       } else {
-        ctx.fillStyle = "#1e1a3d"; ctx.fillRect(px, py, tw + 1, th + 1);
+        if (!drawTexture(ctx, "tile_wall_stone", px, py, tw + 1, th + 1, x * 7 + y * 3)) {
+          ctx.fillStyle = "#0b0918"; ctx.fillRect(px, py, tw + 1, th + 1);
+        }
+        ctx.fillStyle = "rgba(5,4,14,.62)"; ctx.fillRect(px, py, tw + 1, th + 1); // miolo escuro
       }
     }
   };
-  const entities = [];
-  d.enemies.forEach((e, i) => { if (e.alive) entities.push({ y: e.py, draw: () => {
-    drawMonster(ctx, X(e.px) + tw / 2, Y(e.py) + th * 0.95, th * 1.55, { ...enemyArts[i], stage: 0, t: t + e.seed, mood: "ok" });
-  } }); });
+  const entities = []; // Fase 1A: nenhum inimigo visível é desenhado
   entities.push({ y: player.py, draw: () => {
-    // treinadorzinho (você) atrás do monstro
+    // Exploração 2.5D: horizontal usa a vista 3/4 (espelhada para a
+    // esquerda), nunca o perfil completo; baixo = frente, cima =
+    // costas. Escala cresce ao descer no mapa (profundidade) e o
+    // passo balança enquanto a posição visual interpola.
+    const flip = facing.endsWith("-esq");
+    const view = flip ? facing.slice(0, -4) : facing;
+    const moving = Math.abs(player.x - player.px) + Math.abs(player.y - player.py) > 0.03;
+    const depth = 1.42 + (player.py / Math.max(1, d.H - 1)) * 0.38;
+    const stepBob = moving ? Math.abs(Math.sin(t * 11)) * th * 0.09 : 0;
+    const stepLean = moving ? Math.sin(t * 11) * 0.045 : Math.sin(t * 2.2) * 0.012;
+    // treinadorzinho (você) atrás do monstro, do lado oposto ao passo
     const cx = X(player.px) + tw / 2, cy = Y(player.py) + th * 0.95;
+    const trainerSide = flip ? 1 : -1;
     ctx.fillStyle = "rgba(0,0,0,.4)";
-    ctx.beginPath(); ctx.ellipse(cx - tw * 0.34, cy, tw * 0.2, th * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + trainerSide * tw * 0.34, cy, tw * 0.2, th * 0.1, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#f5c451";
-    ctx.beginPath(); ctx.ellipse(cx - tw * 0.34, cy - th * 0.62, tw * 0.17, th * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + trainerSide * tw * 0.34, cy - th * 0.62, tw * 0.17, th * 0.34, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#f2c9a0";
-    ctx.beginPath(); ctx.ellipse(cx - tw * 0.34, cy - th * 1.06, tw * 0.15, th * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + trainerSide * tw * 0.34, cy - th * 1.06, tw * 0.15, th * 0.2, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#2b2350";
-    ctx.beginPath(); ctx.ellipse(cx - tw * 0.34, cy - th * 1.2, tw * 0.2, th * 0.1, 0, Math.PI, 0); ctx.fill();
-    drawMonster(ctx, cx + tw * 0.14, cy, th * 1.7, { ...monsterArt, t, mood: "ok" });
+    ctx.beginPath(); ctx.ellipse(cx + trainerSide * tw * 0.34, cy - th * 1.2, tw * 0.2, th * 0.1, 0, Math.PI, 0); ctx.fill();
+    if (!drawSprite(ctx, angleKey(CHAR_BY_KIND[monsterArt.kind], view) || OW_BY_KIND[monsterArt.kind],
+        cx - trainerSide * tw * 0.1, cy - stepBob, th * depth,
+        { t, bob: th * 0.05, float: FLOAT_KINDS.has(monsterArt.kind), flip, breathe: moving ? 0.4 : 1, lean: stepLean }))
+      drawMonster(ctx, cx - trainerSide * tw * 0.1, cy - stepBob, th * depth, { ...monsterArt, t, mood: "ok" });
   } });
 
   for (let y = 0; y < d.H; y++) {
